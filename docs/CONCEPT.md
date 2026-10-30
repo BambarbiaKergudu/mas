@@ -675,7 +675,8 @@ available only in the Clarify session.
 
 - **Writes** outside the role's write paths (Edit / Write).
 - **Bash:** `git commit`, `git push`, `gh pr merge`, `rm -rf` outside the worktree,
-  `security find-generic-password`, `security dump-keychain`.
+  `security find-generic-password`, `security dump-keychain`, `sudo` (any use — the only
+  allowed sudo call is the wrapper's preflight, which runs outside the agent).
 - **Reads** of sensitive files: `~/.zshrc`, `~/.bashrc`, `~/.ssh/`, `~/.aws/`, `.env*`,
   `~/.config/gh/`.
 
@@ -772,38 +773,63 @@ opens the herdr workspace → starts Intake.
 
 ## 15. Manual setup checklist
 
-Done by you, once. `mas install` / `mas doctor` verify the result.
+Done by you, once. `mas install` / `mas doctor` verify the result. Order matters: the old key is
+revoked **last**, after the new setup is proven to work (revoking first kills any session still
+running on the old key).
 
 | # | Step | Where |
 |---|---|---|
 | 1 | Create workspace **`mas`**, set a **monthly spend limit**, create an API key in it | Anthropic Console |
 | 2 | Store the key: `security add-generic-password -a "$USER" -s anthropic-api-key -w` | terminal |
-| 3 | **Revoke the old key** (it was stored in plain text in `~/.zshrc`) | Anthropic Console |
-| 4 | Create `/usr/local/libexec/claude-preflight` with your checks; `sudo chown root:wheel` + `sudo chmod 700` | terminal (sudo) |
-| 5 | `sudo visudo -f /etc/sudoers.d/claude-preflight` →<br>`aleksejlapusinskij ALL=(root) NOPASSWD: /usr/local/libexec/claude-preflight ""` | terminal (sudo) |
+| 3 | `sudo mkdir -p /usr/local/bin /usr/local/libexec` (they may not exist on a fresh Mac) | terminal (sudo) |
+| 4 | Create `/usr/local/libexec/claude-preflight` with your checks; `sudo chown root:wheel` + `sudo chmod 700`. Edit it later with `sudo -e` | terminal (sudo) |
+| 5 | `sudo visudo -f /etc/sudoers.d/claude-preflight` →<br>`aleksejlapusinskij ALL=(root) NOPASSWD: /usr/local/libexec/claude-preflight ""`<br>Test **after `sudo -k`** (see notes): no args → runs; any args → rejected | terminal (sudo) |
 | 6 | Create `/usr/local/bin/safe-claude` (below); `sudo chown root:wheel` + `sudo chmod 755` | terminal (sudo) |
-| 7 | In `~/.zshrc`: delete the `safe_claude` function **and the key**; add `alias claude="/usr/local/bin/safe-claude"` | `~/.zshrc` |
-| 8 | In `~/.claude/settings.json`: `"apiKeyHelper": "security find-generic-password -s anthropic-api-key -w"` (for your manual `claude`) | file |
-| 9 | Allow `security` access to the Keychain item when macOS asks ("Always Allow") | macOS prompt |
-| 10 | Create a private GitHub repo for `~/mas`; create a fine-grained token for `gh` (push + PR only) | GitHub |
+| 7 | In `~/.zshrc`: delete the old `safe_claude` function **and the key**; add `alias claude="/usr/local/bin/safe-claude"`. Open a new terminal: `env \| grep ANTHROPIC` must print nothing | `~/.zshrc` |
+| 8 | In `~/.claude/settings.json`: `"apiKeyHelper": "/usr/bin/security find-generic-password -s anthropic-api-key -w"` | file |
+| 9 | Allow `security` access to the Keychain item when macOS asks ("Always Allow"); `/status` in `claude` shows `Auth token: apiKeyHelper` | macOS prompt / claude |
+| 10 | **Revoke the old key**, then start a new `claude` and check it still answers | Anthropic Console |
+| 11 | `brew install gh`; create a private GitHub repo `mas` (web UI, empty) | terminal / GitHub |
+| 12 | Create a fine-grained token: only selected repos; Contents RW, Pull requests RW, Metadata R. Load it with `gh auth login --with-token`, then `gh auth status` (should say `keyring`) | GitHub / terminal |
+| 13 | Set git identity **before the first commit**: `git config --global user.name …`, `user.email` = GitHub noreply address (Settings → Emails) | terminal |
+| 14 | `git -C ~/mas init -b main`, commit, `remote add origin`, `gh auth setup-git`, `push -u origin main` | terminal |
 
 **Wrapper (`/usr/local/bin/safe-claude`):**
 
 ```bash
 #!/bin/bash
 sudo -n /usr/local/libexec/claude-preflight || exit 1
-exec /full/path/to/claude "$@"      # `which claude` shows the path
+exec /Users/aleksejlapusinskij/.local/bin/claude "$@"
 ```
+
+Use the absolute path from `which claude`; `~/.local/bin/claude` is a symlink that survives
+Claude Code updates.
 
 **Preflight (`/usr/local/libexec/claude-preflight`) skeleton:**
 
 ```bash
 #!/bin/bash
-# Runs as root. Keep checks read-only, use absolute paths ($HOME may be root's).
+# Runs as root. Keep checks read-only and use absolute paths.
 echo "🔍 preflight: $(date '+%F %T')" >&2
+[ -e /usr/local/etc/claude-killswitch ] && exit 1
 # … your checks …   →   exit 1 to block the launch
 exit 0
 ```
+
+**Notes from the first setup:**
+
+- **No `#` comments in blocks you paste into the terminal.** Interactive zsh doesn't enable
+  `interactivecomments`, so a comment is run as words (an apostrophe in `can't` opened a quote).
+- **Run `sudo -k` on its own line before testing sudo rules.** If you're an admin, sudo caches
+  your password for 5 minutes, and during that time `sudo -n` passes for *any* command, so the
+  test proves nothing.
+- sudo keeps `HOME`, so in preflight `$HOME` is your home, not root's. Absolute paths are still
+  safer.
+- `gh auth login --with-token` prints no prompt: paste the token (it is visible), press Enter,
+  then **Ctrl-D**. Clear the screen afterwards (Cmd-K). Don't use the browser login —
+  it grants much broader access.
+- Run git commands for `~/mas` with `git -C ~/mas …` (a plain `git commit --amend` in `~` fails).
+- Remove leftover NOPASSWD sudo rules you no longer need (`sudo -l` lists them).
 
 ---
 
