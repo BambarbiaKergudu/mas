@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+src="${BASH_SOURCE[0]}"
+while [ -L "$src" ]; do
+  dir="$(cd -P "$(dirname "$src")" && pwd)"
+  src="$(readlink "$src")"
+  [[ $src != /* ]] && src="$dir/$src"
+done
+root="$(cd -P "$(dirname "$src")/.." && pwd)"
+
+cli="$root/orchestrator/dist/cli.js"
+if [ ! -f "$cli" ]; then
+  echo "mas: not built yet — run: npm --prefix \"$root/orchestrator\" ci && npm --prefix \"$root/orchestrator\" run build" >&2
+  exit 1
+fi
+exec node "$cli" "$@"
