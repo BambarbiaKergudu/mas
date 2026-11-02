@@ -8,6 +8,7 @@ import type { Sys } from "./sys.js";
 export const CONFIG_FILE = "config.yaml";
 export const CONFIG_VERSION = 1;
 
+/** fable-5.1 is unused in config.yaml; it is meant for per-project overrides (CONCEPT.md sections 9.1, 9.4). */
 export const MODELS = ["opus-5.5", "sonnet-5.5", "fable-5.1"] as const;
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const ROLES = [
