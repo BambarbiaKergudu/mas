@@ -44,7 +44,7 @@ write_paths:
 
 phases:
   intake:         { owner: architect, mandatory: true }
-  clarify:        { owner: user, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
+  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
   design:         { owner: ux }
   planning:       { owner: architect, mandatory: true, contributors: [security, qa, ux, devops] }
   implementation: { owner: [fe-dev, be-dev], mandatory: true, parallel: true }

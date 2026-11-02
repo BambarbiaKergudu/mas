@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
+import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { formatResults, runChecks } from "./doctor.js";
-import { init, type Ask } from "./init.js";
+import { init } from "./init.js";
+import type { Ask } from "./prompt.js";
 import { install, type Io } from "./install.js";
+import { newFeature } from "./new.js";
 import { realSys, type Sys } from "./sys.js";
 
 const pkg = JSON.parse(
@@ -22,12 +25,16 @@ Usage: mas <command> [options]
 Commands:
   install     Set up mas on this machine (checks, build, link, knowledge base)
   init        Set up the current project: writes .agents/project.yaml
-              --yes  accept the detected values without asking
+              --default  accept the detected values without asking
+  new <name>  Create a feature: branch feat/<id>-<name>, feature folder, state.yaml
+              --phases design,testing,…  optional phases (mandatory ones are always on)
+              --tracks fe,be  --budget 8  --request "what it should do"
+              --default  take defaults for everything not given
   doctor      Check tools, Claude/API key setup and GitHub access
   help        Show this help
   version     Show the mas version
 
-More commands (new, continue, …) are not implemented yet.
+More commands (continue, approve, …) are not implemented yet.
 See docs/CONCEPT.md section 8.`;
 
 export interface Env {
@@ -107,16 +114,50 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
       if (!config) return 1;
       return install({ sys, masRoot, config }, io);
     }
-    case "init": {
-      const flags = args.slice(1);
-      const bad = flags.find((f) => f !== "--yes" && f !== "-y");
-      if (bad) {
-        io.err(`mas init: unknown option '${bad}'. Usage: mas init [--yes]`);
+    case "new": {
+      let parsed;
+      try {
+        parsed = parseArgs({
+          args: args.slice(1),
+          allowPositionals: true,
+          options: {
+            phases: { type: "string" },
+            tracks: { type: "string" },
+            budget: { type: "string" },
+            request: { type: "string" },
+            default: { type: "boolean" },
+          },
+        });
+      } catch (e) {
+        io.err(`mas new: ${(e as Error).message}`);
+        return 1;
+      }
+      const { values, positionals } = parsed;
+      if (positionals.length !== 1) {
+        io.err('mas new: give one feature name, e.g. mas new password-reset (quote names with spaces).');
         return 1;
       }
       const config = await configOrReport(env);
       if (!config) return 1;
-      return init({ sys, masRoot, config }, io, env.ask, { yes: flags.length > 0 });
+      return newFeature({ sys, masRoot, config }, io, env.ask, {
+        name: positionals[0] as string,
+        phases: values.phases,
+        tracks: values.tracks,
+        budget: values.budget,
+        request: values.request,
+        useDefaults: values.default ?? false,
+      });
+    }
+    case "init": {
+      const flags = args.slice(1);
+      const bad = flags.find((f) => f !== "--default");
+      if (bad) {
+        io.err(`mas init: unknown option '${bad}'. Usage: mas init [--default]`);
+        return 1;
+      }
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      return init({ sys, masRoot, config }, io, env.ask, { useDefaults: flags.length > 0 });
     }
     default:
       io.err(`mas: unknown command '${command}'. Run 'mas help'.`);

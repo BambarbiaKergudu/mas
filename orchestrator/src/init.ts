@@ -1,17 +1,15 @@
 import { join, relative } from "node:path";
 import type { Ctx } from "./doctor.js";
 import type { Io } from "./install.js";
-import { GITHUB_REPO, PROJECT_FILE, PROJECT_VERSION, TRACKS, parseProject, type Project, type Track } from "./project.js";
+import { GITHUB_REPO, PROJECT_FILE, gitRoot, PROJECT_VERSION, TRACKS, parseProject, type Project, type Track } from "./project.js";
+import { asker, commaList, type Ask, type Parsed } from "./prompt.js";
 import type { Sys } from "./sys.js";
 
 // `mas init`: creates <project>/.agents/project.yaml (CONCEPT.md section 14.2).
 
-/** Asks one question; null when input ended (Ctrl-D / Ctrl-C). */
-export type Ask = (question: string) => Promise<string | null>;
-
 export interface InitOptions {
   /** Accept every detected default without asking. */
-  yes: boolean;
+  useDefaults: boolean;
 }
 
 export const GITIGNORE_LINES = [".agents/**/.staging/", ".agents/**/runs/"];
@@ -77,18 +75,9 @@ async function detectChecks(sys: Sys, root: string): Promise<string | undefined>
   return "npm run verify";
 }
 
-type Parsed<T> = { value: T } | { error: string };
-
-interface Question<T> {
-  label: string;
-  /** Shown in [brackets] and used for an empty answer. */
-  fallback?: string;
-  parse(answer: string): Parsed<T>;
-}
-
-const globs = (allowNone: boolean) => (answer: string): Parsed<string[]> => {
+export const globs = (allowNone: boolean) => (answer: string): Parsed<string[]> => {
   if (allowNone && answer === "-") return { value: [] };
-  const list = [...new Set(answer.split(",").map((s) => s.trim()).filter(Boolean))];
+  const list = commaList(answer);
   return list.length ? { value: list } : { error: allowNone ? "enter globs or - for none" : "enter at least one glob" };
 };
 
@@ -120,12 +109,11 @@ budget_usd: ${p.budgetUsd}  # default per feature; mas new --budget overrides
 export async function init(ctx: Ctx, io: Io, ask: Ask | undefined, opts: InitOptions): Promise<number> {
   const { sys, masRoot, config } = ctx;
 
-  const top = await sys.exec("git", ["-C", sys.cwd, "rev-parse", "--show-toplevel"]);
-  if (top.code !== 0) {
+  const root = await gitRoot(sys);
+  if (!root) {
     io.err("mas init: not inside a git repository. Run it in your project (git init first if it's new).");
     return 1;
   }
-  const root = top.stdout.trim();
   const realRoot = (await sys.realpath(root)) ?? root;
   for (const reserved of [masRoot, config.knowledgeBase.path]) {
     const r = (await sys.realpath(reserved)) ?? reserved;
@@ -139,33 +127,15 @@ export async function init(ctx: Ctx, io: Io, ask: Ask | undefined, opts: InitOpt
     io.err(`mas init: ${file} already exists. Edit it by hand; mas init never overwrites it.`);
     return 1;
   }
-  if (!opts.yes && !ask) {
-    io.err("mas init: needs a terminal to ask questions. Use --yes to accept the detected values.");
+  if (!opts.useDefaults && !ask) {
+    io.err("mas init: needs a terminal to ask questions. Use --default to accept the detected values.");
     return 1;
   }
 
   const d = await detect(sys, root);
   io.out(`mas init — ${root}`);
 
-  /** Asks (or, with --yes, takes the default); null = cancelled or no usable value. */
-  async function get<T>(q: Question<T>): Promise<T | null> {
-    if (opts.yes) {
-      const r = q.fallback === undefined ? { error: "nothing detected" } : q.parse(q.fallback);
-      if ("value" in r) return r.value;
-      io.err(`mas init: ${q.label}: ${r.error}. Run without --yes to enter it.`);
-      return null;
-    }
-    for (;;) {
-      const answer = await ask!(`${q.label}${q.fallback === undefined ? "" : ` [${q.fallback}]`}: `);
-      if (answer === null) {
-        io.err("\nmas init: cancelled, nothing written.");
-        return null;
-      }
-      const r = q.parse(answer.trim() || q.fallback || "");
-      if ("value" in r) return r.value;
-      io.out(`  ${r.error}`);
-    }
-  }
+  const get = asker(io, ask, opts.useDefaults, "mas init");
 
   const baseBranch = await get<string>({
     label: "Base branch",
@@ -196,8 +166,8 @@ export async function init(ctx: Ctx, io: Io, ask: Ask | undefined, opts: InitOpt
       else delete tracks[t];
     }
     if (Object.keys(tracks).length) break;
-    if (opts.yes) {
-      io.err("mas init: no FE or BE folders found. Run without --yes to enter them.");
+    if (opts.useDefaults) {
+      io.err("mas init: no FE or BE folders found. Run without --default to enter them.");
       return 1;
     }
     io.out("  at least one track needs folders");

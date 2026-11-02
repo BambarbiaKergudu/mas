@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GITIGNORE_LINES, ciMismatch, githubRepoFromUrl, init, type Ask } from "./init.js";
+import { GITIGNORE_LINES, ciMismatch, githubRepoFromUrl, init } from "./init.js";
+import type { Ask } from "./prompt.js";
 import { parseProject } from "./project.js";
 import { CONFIG, KB, ROOT, healthyMachine, type FakeMachine } from "./testing.js";
 
@@ -35,14 +36,14 @@ function answers(...list: string[]): Ask & { asked: string[] } {
   }, { asked });
 }
 
-async function runInit(m: FakeMachine, ask: Ask | undefined, yes = false) {
+async function runInit(m: FakeMachine, ask: Ask | undefined, useDefaults = false) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await init({ sys: m, masRoot: ROOT, config: CONFIG }, { out: (l) => out.push(l), err: (l) => err.push(l) }, ask, { yes });
+  const code = await init({ sys: m, masRoot: ROOT, config: CONFIG }, { out: (l) => out.push(l), err: (l) => err.push(l) }, ask, { useDefaults });
   return { code, stdout: out.join("\n"), stderr: err.join("\n") };
 }
 
-test("--yes writes project.yaml from detected values", async () => {
+test("--default writes project.yaml from detected values", async () => {
   const m = project();
   const r = await runInit(m, undefined, true);
   assert.equal(r.code, 0, r.stderr);
@@ -107,7 +108,7 @@ test("Ctrl-D cancels without writing anything", async () => {
   assert.equal(m.files[`${P}/.gitignore`], "node_modules/");
 });
 
-test("--yes stops when a value can't be detected", async () => {
+test("--default stops when a value can't be detected", async () => {
   const m = project();
   delete m.files[`${P}/package.json`];
   const r = await runInit(m, undefined, true);
@@ -135,10 +136,10 @@ test("refuses outside a git repo, inside mas or the knowledge base, or when alre
   assert.equal(m.files[FILE], "keep me");
 });
 
-test("without a terminal and without --yes, init explains --yes", async () => {
+test("without a terminal and without --default, init explains --default", async () => {
   const r = await runInit(project(), undefined);
   assert.equal(r.code, 1);
-  assert.match(r.stderr, /Use --yes/);
+  assert.match(r.stderr, /Use --default/);
 });
 
 test("lockfile picks the package manager for verify", async () => {
