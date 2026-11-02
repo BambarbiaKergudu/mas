@@ -572,6 +572,7 @@ without `kb` has no knowledge-base access.
 ### 9.4 `project.yaml` (per project)
 
 ```yaml
+version: 1
 base_branch: main
 checks: npm run verify                 # the same command GitHub CI runs
 tests: ["tests/**", "**/*.test.ts"]    # QA's {tests} folders
@@ -585,6 +586,10 @@ mcp_extra: {}                          # project-specific MCP servers (secrets a
 roles:
   architect: { model: fable-5.1 }      # example override
 ```
+
+Required: `version`, `base_branch`, `checks`, `tests`, `tracks` (at least one of `fe` / `be`; the two
+may not share a folder), `github.repo` (`owner/name`). Optional overrides of `config.yaml`: `budget_usd`,
+`pause_after`, and per-role `model` / `effort`. Validation is as strict as for `config.yaml`.
 
 ---
 
@@ -775,6 +780,14 @@ Relevant herdr CLI: `workspace create`, `pane split`, `pane run`, `pane wait-out
 Asks base branch, `checks` command (warns if GitHub CI uses a different one), test folders,
 track folders, GitHub repo, default budget → writes `.agents/project.yaml`; git-ignores
 `.agents/**/.staging/` and `.agents/**/runs/`.
+
+- Offers detected defaults: base branch from `origin/HEAD`, `<pm> run verify` when `package.json` has a
+  `verify` script (package manager from the lockfile), `client/ frontend/ web/` → FE, `server/ backend/ api/`
+  → BE, `tests/ test/ e2e/` + `**/*.test.*` → tests, repo from the `origin` remote.
+  `mas init --yes` accepts them without asking and stops if one is missing.
+- Runs from anywhere inside the project's git repo. Refuses outside a git repo, inside
+  `~/Development/mas` or the knowledge base, and when `project.yaml` already exists (it never overwrites).
+- Doesn't commit: you review and commit `project.yaml` and `.gitignore`.
 
 ### 14.3 `mas new <feature>` (once per feature)
 

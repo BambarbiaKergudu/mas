@@ -1,6 +1,8 @@
 import { join } from "node:path";
-import { YAMLParseError, parse } from "yaml";
+import { ConfigError, Validator, describe, parseYaml } from "./validate.js";
 import type { Sys } from "./sys.js";
+
+export { ConfigError };
 
 // Loads and validates ~/Development/mas/config.yaml (CONCEPT.md section 9.3).
 // Validation is strict: unknown keys are errors, so a typo never silently falls back to a default.
@@ -72,15 +74,6 @@ export interface Config {
   limits: Record<(typeof LIMITS)[number], number> & { budgetWarnAt: number };
 }
 
-export class ConfigError extends Error {
-  constructor(
-    readonly file: string,
-    readonly problems: string[],
-  ) {
-    super(`${file} is invalid:\n${problems.map((p) => `  - ${p}`).join("\n")}`);
-  }
-}
-
 /** Reads and validates config.yaml from the mas repo root. Throws ConfigError. */
 export async function loadConfig(sys: Sys, masRoot: string): Promise<Config> {
   const file = join(masRoot, CONFIG_FILE);
@@ -91,14 +84,7 @@ export async function loadConfig(sys: Sys, masRoot: string): Promise<Config> {
 
 /** Parses and validates config.yaml text. Throws ConfigError listing every problem found. */
 export function parseConfig(text: string, home: string, file = CONFIG_FILE): Config {
-  let raw: unknown;
-  try {
-    raw = parse(text);
-  } catch (e) {
-    const where = e instanceof YAMLParseError && e.linePos ? `line ${e.linePos[0].line}: ` : "";
-    const msg = (e as Error).message.split("\n")[0] ?? "";
-    throw new ConfigError(file, [`${where}${msg}`]);
-  }
+  const raw = parseYaml(text, file);
   const v = new Validator();
   const config = readConfig(v, raw, home);
   if (v.problems.length) throw new ConfigError(file, v.problems);
@@ -112,102 +98,6 @@ export function keychainService(helper: string): string | null {
 
 export function expandHome(path: string, home: string): string {
   return path === "~" ? home : path.startsWith("~/") ? join(home, path.slice(2)) : path;
-}
-
-// ---------------------------------------------------------------------------------------------
-
-type Obj = Record<string, unknown>;
-
-/**
- * Collects problems with their YAML path; readers return a placeholder so checking continues.
- * Once a path has failed, problems inside it are follow-ups and are not reported again.
- */
-class Validator {
-  problems: string[] = [];
-  private failed = new Set<string>();
-
-  fail(path: string, msg: string, at = path): void {
-    for (let p = at; p; p = parent(p)) if (this.failed.has(p)) return;
-    this.failed.add(at);
-    this.problems.push(path ? `${path}: ${msg}` : msg);
-  }
-
-  /** A mapping with exactly `required` keys plus any of `optional`. */
-  obj(value: unknown, path: string, required: readonly string[], optional: readonly string[] = []): Obj {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      this.fail(path, `expected a mapping, got ${describe(value)}`);
-      return {};
-    }
-    const o = value as Obj;
-    for (const k of required) if (!(k in o)) this.fail(path, `missing '${k}'`, join2(path, k));
-    for (const k of Object.keys(o)) {
-      if (!required.includes(k) && !optional.includes(k)) this.fail(join2(path, k), "unknown key");
-    }
-    return o;
-  }
-
-  str(value: unknown, path: string): string {
-    if (typeof value === "string" && value.trim()) return value;
-    this.fail(path, `expected a non-empty string, got ${describe(value)}`);
-    return "";
-  }
-
-  oneOf<T extends string>(value: unknown, path: string, allowed: readonly T[]): T {
-    if (typeof value === "string" && (allowed as readonly string[]).includes(value)) return value as T;
-    this.fail(path, `expected one of ${allowed.join(", ")}, got ${describe(value)}`);
-    return allowed[0] as T;
-  }
-
-  bool(value: unknown, path: string, fallback = false): boolean {
-    if (value === undefined) return fallback;
-    if (typeof value === "boolean") return value;
-    this.fail(path, `expected true or false, got ${describe(value)}`);
-    return fallback;
-  }
-
-  num(value: unknown, path: string, check: (n: number) => boolean, what: string): number {
-    if (typeof value === "number" && Number.isFinite(value) && check(value)) return value;
-    this.fail(path, `expected ${what}, got ${describe(value)}`);
-    return 0;
-  }
-
-  list<T>(value: unknown, path: string, item: (v: unknown, path: string) => T): T[] {
-    if (value === undefined) return [];
-    if (!Array.isArray(value)) {
-      this.fail(path, `expected a list, got ${describe(value)}`);
-      return [];
-    }
-    const items = value.map((v, i) => item(v, `${path}[${i}]`));
-    const seen = new Set<unknown>();
-    value.forEach((v, i) => {
-      if (seen.has(v)) this.fail(`${path}[${i}]`, `duplicate ${describe(v)}`);
-      seen.add(v);
-    });
-    return items;
-  }
-
-  /** A mapping keyed by exactly the names in `keys`. */
-  record<K extends string, T>(value: unknown, path: string, keys: readonly K[], item: (v: unknown, path: string) => T) {
-    const o = this.obj(value, path, keys);
-    return Object.fromEntries(keys.map((k) => [k, item(o[k], join2(path, k))])) as Record<K, T>;
-  }
-}
-
-/** "a.b[2]" → "a.b", "a.b" → "a", "a" → "". */
-function parent(path: string): string {
-  return path.replace(/(\.[^.[]+|\[\d+\])$|^[^.[]+$/, "");
-}
-
-function join2(path: string, key: string): string {
-  return path ? `${path}.${key}` : key;
-}
-
-function describe(v: unknown): string {
-  if (v === undefined) return "nothing";
-  if (v === null) return "null";
-  if (Array.isArray(v)) return "a list";
-  if (typeof v === "object") return "a mapping";
-  return JSON.stringify(v);
 }
 
 function readConfig(v: Validator, raw: unknown, home: string): Config {

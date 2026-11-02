@@ -99,6 +99,13 @@ export function healthyMachine(): FakeMachine {
     async readFile(p) {
       return files[p] ?? null;
     },
+    async readdir(dir) {
+      const names = new Set<string>();
+      for (const p of [...Object.keys(files), ...Object.keys(stats), ...Object.keys(links)]) {
+        if (dirname(p) === dir) names.add(p.slice(dir.length + 1));
+      }
+      return names.size || stats[dir]?.isDirectory ? [...names].sort() : null;
+    },
     async realpath(p) {
       return links[p] ?? null;
     },
@@ -116,6 +123,7 @@ export function healthyMachine(): FakeMachine {
     },
     env: { PATH: `/opt/homebrew/bin:${HOME}/.local/bin:/usr/bin` },
     home: HOME,
+    cwd: HOME,
     nodeVersion: "26.13.0",
   };
 }
