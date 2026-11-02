@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { ConfigError, loadConfig, type Config } from "./config.js";
 import { formatResults, runChecks } from "./doctor.js";
+import { init, type Ask } from "./init.js";
 import { install, type Io } from "./install.js";
 import { realSys, type Sys } from "./sys.js";
 
@@ -19,23 +21,62 @@ Usage: mas <command> [options]
 
 Commands:
   install     Set up mas on this machine (checks, build, link, knowledge base)
+  init        Set up the current project: writes .agents/project.yaml
+              --yes  accept the detected values without asking
   doctor      Check tools, Claude/API key setup and GitHub access
   help        Show this help
   version     Show the mas version
 
-More commands (init, new, …) are not implemented yet.
+More commands (new, continue, …) are not implemented yet.
 See docs/CONCEPT.md section 8.`;
 
 export interface Env {
   sys: Sys;
   io: Io;
   masRoot: string;
+  /** Interactive questions; absent when stdin is not a terminal. */
+  ask?: Ask;
 }
+
+/**
+ * Asks on the terminal through one line reader per mas process. Lines are queued, so answers
+ * typed ahead or pasted together are not lost. Ctrl-C / Ctrl-D answer null.
+ */
+function terminalAsk(): Ask & { close(): void } {
+  let rl: ReturnType<typeof createInterface> | undefined;
+  let closed = false;
+  const lines: string[] = [];
+  let waiting: ((line: string | null) => void) | undefined;
+  const deliver = (line: string | null) => {
+    const w = waiting;
+    waiting = undefined;
+    w?.(line);
+  };
+  const ask = (question: string): Promise<string | null> => {
+    if (!rl) {
+      rl = createInterface({ input: process.stdin, output: process.stdout });
+      rl.on("line", (l) => (waiting ? deliver(l) : lines.push(l)));
+      rl.on("SIGINT", () => rl?.close());
+      rl.on("close", () => {
+        closed = true;
+        deliver(null);
+      });
+    }
+    process.stdout.write(question);
+    if (lines.length) return Promise.resolve(lines.shift() as string);
+    if (closed) return Promise.resolve(null);
+    return new Promise((resolve) => (waiting = resolve));
+  };
+  return Object.assign(ask, { close: () => rl?.close() });
+}
+
+const terminal = process.stdin.isTTY ? terminalAsk() : undefined;
 
 const defaultEnv: Env = {
   sys: realSys,
   io: { out: (l) => console.log(l), err: (l) => console.error(l) },
   masRoot: MAS_ROOT,
+  ask: terminal,
 };
 
 /** Runs one mas command and returns its exit code. */
@@ -66,6 +107,17 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
       if (!config) return 1;
       return install({ sys, masRoot, config }, io);
     }
+    case "init": {
+      const flags = args.slice(1);
+      const bad = flags.find((f) => f !== "--yes" && f !== "-y");
+      if (bad) {
+        io.err(`mas init: unknown option '${bad}'. Usage: mas init [--yes]`);
+        return 1;
+      }
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      return init({ sys, masRoot, config }, io, env.ask, { yes: flags.length > 0 });
+    }
     default:
       io.err(`mas: unknown command '${command}'. Run 'mas help'.`);
       return 1;
@@ -85,4 +137,5 @@ async function configOrReport({ sys, io, masRoot }: Env): Promise<Config | null>
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.exitCode = await run(process.argv.slice(2));
+  terminal?.close(); // the open line reader would keep the process alive
 }

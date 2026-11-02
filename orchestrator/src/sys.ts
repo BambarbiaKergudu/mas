@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 
 export interface ExecResult {
@@ -27,6 +27,8 @@ export interface Sys {
   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
   stat(path: string): Promise<FileInfo | null>;
   readFile(path: string): Promise<string | null>;
+  /** Entry names in a directory, sorted; null when it can't be read. */
+  readdir(path: string): Promise<string[] | null>;
   realpath(path: string): Promise<string | null>;
   /** True for anything at the path, including a broken symlink. */
   exists(path: string): Promise<boolean>;
@@ -36,6 +38,7 @@ export interface Sys {
   symlink(target: string, path: string): Promise<void>;
   env: Record<string, string | undefined>;
   home: string;
+  cwd: string;
   nodeVersion: string;
 }
 
@@ -75,6 +78,13 @@ export const realSys: Sys = {
       return null;
     }
   },
+  async readdir(path) {
+    try {
+      return (await readdir(path)).sort();
+    } catch {
+      return null;
+    }
+  },
   async realpath(path) {
     try {
       return await realpath(path);
@@ -101,5 +111,6 @@ export const realSys: Sys = {
   },
   env: process.env,
   home: homedir(),
+  cwd: process.cwd(),
   nodeVersion: process.versions.node,
 };
