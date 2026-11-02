@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { CHECKS, formatResults, runChecks, type Ctx } from "./doctor.js";
+import { CHECKS, KB_DIR, KB_REMOTE, formatResults, runChecks, type Ctx } from "./doctor.js";
+import type { ExecResult, Sys } from "./sys.js";
 
 export interface Io {
   out(line: string): void;
@@ -23,7 +24,11 @@ export const KB_INDEX = `# Knowledge index
 _No notes yet._
 `;
 
-const NPM_TIMEOUT_MS = 10 * 60_000;
+/** For npm ci and git clone/push, which can take minutes. */
+const LONG_TIMEOUT_MS = 10 * 60_000;
+
+/** Never wait for a password prompt; gh's credential helper supplies the token. */
+const GIT_NO_PROMPT = { GIT_TERMINAL_PROMPT: "0" };
 
 /** Last lines of a command's output, for error messages. */
 function tail(text: string, lines = 15): string {
@@ -51,7 +56,7 @@ export async function install(ctx: Ctx, io: Io): Promise<number> {
   io.out("2/4 Building the orchestrator");
   const orchestrator = join(masRoot, "orchestrator");
   for (const args of [["ci"], ["run", "build"]]) {
-    const r = await sys.exec("npm", args, { cwd: orchestrator, timeoutMs: NPM_TIMEOUT_MS });
+    const r = await sys.exec("npm", args, { cwd: orchestrator, timeoutMs: LONG_TIMEOUT_MS });
     if (r.code !== 0) {
       io.err(`  ✗ npm ${args.join(" ")} failed:\n${tail(r.stderr || r.stdout)}`);
       return 1;
@@ -81,27 +86,72 @@ export async function install(ctx: Ctx, io: Io): Promise<number> {
   }
 
   io.out("4/4 Knowledge base");
-  const kb = join(sys.home, "Development/mas-knowledge");
+  const kb = join(sys.home, KB_DIR);
   if (await sys.exists(kb)) {
     io.out(`  ✓ ${kb} already exists, left unchanged`);
-  } else {
-    for (const folder of KB_FOLDERS) {
-      await sys.mkdir(join(kb, folder));
-      await sys.writeFile(join(kb, folder, ".gitkeep"), "");
-    }
-    await sys.mkdir(join(kb, "attachments"));
-    await sys.writeFile(join(kb, ".gitignore"), KB_GITIGNORE);
-    await sys.writeFile(join(kb, "INDEX.md"), KB_INDEX);
-    for (const args of [["init", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "Initialize knowledge base"]]) {
-      const r = await sys.exec("git", args, { cwd: kb });
-      if (r.code !== 0) {
-        io.err(`  ✗ git ${args[0]} failed in ${kb}:\n${tail(r.stderr || r.stdout)}`);
-        return 1;
-      }
-    }
-    io.out(`  ✓ created ${kb} (git repo, ${KB_FOLDERS.length} note folders, INDEX.md)`);
+  } else if (!(await setupKnowledgeBase(sys, kb, io))) {
+    return 1;
   }
 
   io.out("\nDone. Open a new terminal and run: mas doctor");
   return 0;
+}
+
+/**
+ * Clones the knowledge base from GitHub, or creates it when the GitHub repo is empty or missing.
+ * Returns false (after reporting) when install must stop.
+ */
+async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean> {
+  const git = (args: string[], cwd?: string) =>
+    sys.exec("git", args, { cwd, timeoutMs: LONG_TIMEOUT_MS, env: GIT_NO_PROMPT });
+  const fail = (what: string, r: ExecResult, extra = "") => {
+    io.err(`  ✗ ${what} failed:\n${tail(r.stderr || r.stdout)}${extra}`);
+    return false;
+  };
+
+  const remote = await git(["ls-remote", "--heads", KB_REMOTE]);
+  if (remote.code === 0 && remote.stdout.trim()) {
+    const r = await git(["clone", "-q", KB_REMOTE, kb]);
+    if (r.code !== 0) return fail("git clone", r);
+    io.out(`  ✓ cloned ${KB_REMOTE} into ${kb}`);
+    return true;
+  }
+  // A private repo the token can't see also reports "not found".
+  const repoMissing = remote.code !== 0 && /not found/i.test(remote.stderr);
+  if (remote.code !== 0 && !repoMissing) return fail(`reaching ${KB_REMOTE}`, remote, "\n    Nothing was created.");
+
+  for (const folder of KB_FOLDERS) {
+    await sys.mkdir(join(kb, folder));
+    await sys.writeFile(join(kb, folder, ".gitkeep"), "");
+  }
+  await sys.mkdir(join(kb, "attachments"));
+  await sys.writeFile(join(kb, ".gitignore"), KB_GITIGNORE);
+  await sys.writeFile(join(kb, "INDEX.md"), KB_INDEX);
+  const steps = [
+    ["init", "-b", "main"],
+    ["add", "-A"],
+    ["commit", "-q", "-m", "Initialize knowledge base"],
+    ["remote", "add", "origin", KB_REMOTE],
+  ];
+  for (const args of steps) {
+    const r = await git(args, kb);
+    if (r.code !== 0) return fail(`git ${args[0]} in ${kb}`, r, `\n    Delete ${kb} and run mas install again.`);
+  }
+  const created = `created ${kb} (${KB_FOLDERS.length} note folders, INDEX.md)`;
+  const pushLater = `git -C ${kb} push -u origin main`;
+
+  if (repoMissing) {
+    io.out(`  ✓ ${created}`);
+    io.out(`  ! ${KB_REMOTE} not found (or your token has no access).`);
+    io.out(`    Create it on GitHub (private, empty), add it to your token, then: ${pushLater}`);
+    return true;
+  }
+  const push = await git(["push", "-q", "-u", "origin", "main"], kb);
+  if (push.code !== 0) {
+    io.out(`  ✓ ${created}`);
+    io.out(`  ! push failed, the commit is only local. Later: ${pushLater}\n${tail(push.stderr)}`);
+    return true;
+  }
+  io.out(`  ✓ ${created}, pushed to ${KB_REMOTE}`);
+  return true;
 }

@@ -5,6 +5,9 @@ import type { Sys } from "./sys.js";
 export const WRAPPER = "/usr/local/bin/safe-claude";
 export const PREFLIGHT = "/usr/local/libexec/claude-preflight";
 export const KEYCHAIN_SERVICE = "anthropic-api-key";
+/** Knowledge base folder, relative to the home folder. */
+export const KB_DIR = "Development/mas-knowledge";
+export const KB_REMOTE = "https://github.com/BambarbiaKergudu/mas-knowledge.git";
 export const MIN_NODE_MAJOR = 24;
 export const MIN_GIT = [2, 20] as const;
 
@@ -264,10 +267,16 @@ export const CHECKS: Check[] = [
     name: "knowledge base",
     required: false,
     async run({ sys }) {
-      const dir = join(sys.home, "Development/mas-knowledge");
-      return (await sys.stat(join(dir, ".git")))?.isDirectory
-        ? ok(dir)
-        : problem(`${dir} missing`, "mas install");
+      const dir = join(sys.home, KB_DIR);
+      if (!(await sys.stat(join(dir, ".git")))?.isDirectory) return problem(`${dir} missing`, "mas install");
+      const remote = await sys.exec("git", ["-C", dir, "remote", "get-url", "origin"]);
+      if (remote.code !== 0) return problem("no GitHub remote", `git -C ${dir} remote add origin ${KB_REMOTE}`);
+      // Compares with the last known GitHub state; no network access.
+      const status = await sys.exec("git", ["-C", dir, "status", "--porcelain", "--branch"]);
+      const ahead = /\[ahead (\d+)/.exec(status.stdout)?.[1];
+      if (ahead) return problem(`${ahead} commit(s) not pushed`, `git -C ${dir} push`);
+      if (!/^## \S+\.\.\.\S+/m.test(status.stdout)) return problem("branch not pushed yet", `git -C ${dir} push -u origin main`);
+      return ok(`${dir} → ${remote.stdout.trim()}`);
     },
   },
   {

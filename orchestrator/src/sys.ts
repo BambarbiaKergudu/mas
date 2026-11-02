@@ -9,6 +9,13 @@ export interface ExecResult {
   stderr: string;
 }
 
+export interface ExecOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  /** Extra variables on top of the current environment. */
+  env?: Record<string, string>;
+}
+
 export interface FileInfo {
   uid: number;
   mode: number;
@@ -17,7 +24,7 @@ export interface FileInfo {
 
 /** Everything the checks touch on the machine, so tests can replace it. */
 export interface Sys {
-  exec(cmd: string, args: string[], opts?: { cwd?: string; timeoutMs?: number }): Promise<ExecResult>;
+  exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
   stat(path: string): Promise<FileInfo | null>;
   readFile(path: string): Promise<string | null>;
   realpath(path: string): Promise<string | null>;
@@ -35,7 +42,12 @@ export interface Sys {
 export const realSys: Sys = {
   exec(cmd, args, opts = {}) {
     return new Promise((resolve) => {
-      const options = { cwd: opts.cwd, timeout: opts.timeoutMs ?? 15_000, encoding: "utf8" } as const;
+      const options = {
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs ?? 15_000,
+        env: opts.env ? { ...process.env, ...opts.env } : process.env,
+        encoding: "utf8",
+      } as const;
       execFile(cmd, args, options, (err, stdout, stderr) => {
         if (!err) return resolve({ code: 0, stdout, stderr });
         const code =

@@ -12,7 +12,7 @@ import {
   wrapperTarget,
   type Result,
 } from "./doctor.js";
-import { CLAUDE, HOME, ROOT, healthyMachine as healthy } from "./testing.js";
+import { CLAUDE, HOME, KB, ROOT, healthyMachine as healthy } from "./testing.js";
 import type { Sys } from "./sys.js";
 
 async function check(sys: Sys, name: string): Promise<Result> {
@@ -117,6 +117,22 @@ test("mas link pointing elsewhere warns", async () => {
   const r = await check(sys, "mas on PATH");
   assert.equal(r.level, "warn");
   assert.equal(r.hint, "mas install");
+});
+
+test("knowledge base: missing remote, unpushed commits, never pushed", async () => {
+  const sys = healthy();
+  assert.equal((await check(sys, "knowledge base")).level, "ok");
+
+  sys.execs[`git -C ${KB} status --porcelain --branch`] = { code: 0, stdout: "## main...origin/main [ahead 2]\n", stderr: "" };
+  const ahead = await check(sys, "knowledge base");
+  assert.equal(ahead.level, "warn");
+  assert.match(ahead.detail, /2 commit\(s\) not pushed/);
+
+  sys.execs[`git -C ${KB} status --porcelain --branch`] = { code: 0, stdout: "## main\n", stderr: "" };
+  assert.match((await check(sys, "knowledge base")).detail, /not pushed yet/);
+
+  delete sys.execs[`git -C ${KB} remote get-url origin`];
+  assert.match((await check(sys, "knowledge base")).detail, /no GitHub remote/);
 });
 
 test("a crashing check is reported, not thrown", async () => {

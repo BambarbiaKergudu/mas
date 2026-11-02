@@ -1,11 +1,12 @@
 // Test helper: an in-memory machine. Not used by the CLI itself.
 import { dirname } from "node:path";
-import { PREFLIGHT, WRAPPER } from "./doctor.js";
+import { KB_REMOTE, PREFLIGHT, WRAPPER } from "./doctor.js";
 import type { ExecResult, FileInfo, Sys } from "./sys.js";
 
 export const HOME = "/Users/me";
 export const ROOT = "/Users/me/Development/mas";
 export const CLAUDE = "/Users/me/.local/bin/claude";
+export const KB = "/Users/me/Development/mas-knowledge";
 
 export interface FakeMachine extends Sys {
   /** Responses keyed by the full command line, e.g. "git --version". */
@@ -45,6 +46,12 @@ export function healthyMachine(): FakeMachine {
     "git init -b main": ok(""),
     "git add -A": ok(""),
     "git commit -q -m Initialize knowledge base": ok(""),
+    [`git ls-remote --heads ${KB_REMOTE}`]: ok("4f2a9c1\trefs/heads/main\n"),
+    [`git clone -q ${KB_REMOTE} ${KB}`]: ok(""),
+    [`git remote add origin ${KB_REMOTE}`]: ok(""),
+    "git push -q -u origin main": ok(""),
+    [`git -C ${KB} remote get-url origin`]: ok(`${KB_REMOTE}\n`),
+    [`git -C ${KB} status --porcelain --branch`]: ok("## main...origin/main\n"),
   };
   const files: Record<string, string> = {
     [WRAPPER]: `#!/bin/bash\nsudo -n ${PREFLIGHT} || exit 1\nexec ${CLAUDE} "$@"\n`,
@@ -58,8 +65,8 @@ export function healthyMachine(): FakeMachine {
     [PREFLIGHT]: { uid: 0, mode: 0o700, isDirectory: false },
     "/usr/bin/osascript": { uid: 0, mode: 0o755, isDirectory: false },
     [`${HOME}/Library/Caches/ms-playwright`]: DIR,
-    [`${HOME}/Development/mas-knowledge/.git`]: DIR,
-    [`${HOME}/Development/mas-knowledge`]: DIR,
+    [`${KB}/.git`]: DIR,
+    [KB]: DIR,
   };
   const links: Record<string, string> = {
     [`${HOME}/.local/bin/mas`]: `${ROOT}/bin/mas`,
