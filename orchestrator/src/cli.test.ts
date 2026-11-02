@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { run } from "./cli.js";
-import { ROOT, healthyMachine } from "./testing.js";
+import { CONFIG_TEXT, ROOT, healthyMachine } from "./testing.js";
 
 async function mas(...args: string[]) {
   const out: string[] = [];
@@ -36,4 +36,13 @@ test("doctor on a healthy machine exits 0", async () => {
   const r = await mas("doctor");
   assert.equal(r.code, 0);
   assert.match(r.stdout, /All checks passed/);
+});
+
+test("doctor with an invalid config.yaml lists the problems and exits 1", async () => {
+  const sys = healthyMachine();
+  sys.files[`${ROOT}/config.yaml`] = CONFIG_TEXT.replace("notify: macos", "notify: slack");
+  const err: string[] = [];
+  const code = await run(["doctor"], { sys, io: { out: () => {}, err: (l) => err.push(l) }, masRoot: ROOT });
+  assert.equal(code, 1);
+  assert.match(err.join("\n"), /config\.yaml is invalid:\n  - defaults\.notify: expected one of macos, none, got "slack"/);
 });

@@ -1,0 +1,72 @@
+# mas machine settings (docs/CONCEPT.md section 9.3). The only home for these values.
+# Instructions belong in roles/ and phases/, not here. Never put secrets here: reference them as ${VAR}.
+# Per-project overrides go in <project>/.agents/project.yaml (section 9.4).
+
+version: 1                                       # bumped when the format changes; `mas update` migrates
+
+claude:
+  command: /usr/local/bin/safe-claude            # your wrapper (section 12.5)
+  preflight: /usr/local/libexec/claude-preflight # run by the wrapper via `sudo -n`
+  api_key_helper: "security find-generic-password -s anthropic-api-key -w"
+
+knowledge_base:
+  path: ~/Development/mas-knowledge
+  remote: https://github.com/BambarbiaKergudu/mas-knowledge.git
+
+defaults:
+  budget_usd: 10
+  pause_after: []
+  notify: macos                                  # macos | none
+
+roles:
+  architect: { model: opus-5.5,   effort: high,   mcp: [kb-search, docs] }
+  ux:        { model: sonnet-5.5, effort: high,   mcp: [browser] }
+  fe-dev:    { model: sonnet-5.5, effort: medium, mcp: [browser, docs] }
+  be-dev:    { model: sonnet-5.5, effort: medium, mcp: [docs, database] }
+  qa:        { model: opus-5.5,   effort: high,   mcp: [browser, database-readonly] }
+  reviewer:  { model: opus-5.5,   effort: high,   mcp: [docs] }
+  security:  { model: opus-5.5,   effort: high,   cli: [semgrep, osv-scanner, socket, gitleaks] }
+  devops:    { model: sonnet-5.5, effort: medium, cli: [docker] }
+  librarian: { model: sonnet-5.5, effort: medium, kb: read-write }
+
+# staging = the run's .staging folder; {track:x} = track folders, {tests} = test folders (project.yaml);
+# {kb} = knowledge_base.path.
+write_paths:
+  architect: [staging]
+  ux:        [staging]
+  fe-dev:    [staging, "{track:fe}"]
+  be-dev:    [staging, "{track:be}"]
+  qa:        [staging, "{tests}"]
+  reviewer:  [staging]
+  security:  [staging]
+  devops:    [staging, ".github/**", "Dockerfile", "infra/**"]
+  librarian: [staging, "{kb}/**"]
+
+phases:
+  intake:         { owner: architect, mandatory: true }
+  clarify:        { owner: user, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
+  design:         { owner: ux }
+  planning:       { owner: architect, mandatory: true, contributors: [security, qa, ux, devops] }
+  implementation: { owner: [fe-dev, be-dev], mandatory: true, parallel: true }
+  testing:        { owner: qa }
+  reviewing:      { owner: reviewer, contributors: [ux, security] }
+  security_audit: { owner: security }
+  acceptance:     { owner: user, mandatory: true, contributors: [architect, qa], approval: always }
+  publish:        { owner: orchestrator, mandatory: true }
+  deploy:         { owner: devops }
+  save_kb:        { owner: librarian, mandatory: true }
+
+complexity:
+  trivial:  { model: sonnet-5.5, effort: low }
+  standard: { model: sonnet-5.5, effort: medium }
+  complex:  { model: sonnet-5.5, effort: high }
+  critical: { model: opus-5.5,   effort: high }
+
+limits:
+  major_retries: 3
+  minor_rounds: 3
+  format_fixes: 2
+  blockers: 2
+  refusal_retries: 1
+  user_rejections: 3
+  budget_warn_at: 0.8

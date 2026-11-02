@@ -495,9 +495,16 @@ check raises the task one level for its retry.
 ### 9.3 `config.yaml` (global)
 
 ```yaml
+version: 1                                       # format version; `mas update` migrates older files
+
 claude:
   command: /usr/local/bin/safe-claude            # your wrapper (section 12.5)
+  preflight: /usr/local/libexec/claude-preflight # checked by mas doctor
   api_key_helper: "security find-generic-password -s anthropic-api-key -w"
+
+knowledge_base:
+  path: ~/Development/mas-knowledge
+  remote: https://github.com/BambarbiaKergudu/mas-knowledge.git
 
 defaults:
   budget_usd: 10
@@ -524,7 +531,7 @@ write_paths:
   reviewer:  [staging]
   security:  [staging]
   devops:    [staging, ".github/**", "Dockerfile", "infra/**"]
-  librarian: [staging, "~/Development/mas-knowledge/**"]
+  librarian: [staging, "{kb}/**"]                # {kb} = knowledge_base.path
 
 phases:
   intake:         { owner: architect, mandatory: true }
@@ -555,6 +562,12 @@ limits:
   user_rejections: 3
   budget_warn_at: 0.8
 ```
+
+`mas` validates the whole file on every command that needs it and lists **every** problem at once.
+Validation is strict: unknown keys, unknown role/phase/model/effort names, a missing role or phase,
+a role without `staging` in its write paths, or out-of-range limits are errors — a typo never silently
+falls back to a default. Optional phase keys default to `false` / `[]` / `approval: never`; a role
+without `kb` has no knowledge-base access.
 
 ### 9.4 `project.yaml` (per project)
 
