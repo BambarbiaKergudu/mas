@@ -17,14 +17,13 @@ export interface Question<T> {
 /**
  * Returns `get(question)`: asks until the answer parses, or with `useDefaults` takes the default.
  * `get` returns null (after reporting) when the user cancels or there is no usable default.
- * `flag` is the command's take-the-defaults option, named in messages (e.g. --yes, --default).
  */
-export function asker(io: Io, ask: Ask | undefined, useDefaults: boolean, command: string, flag: string) {
+export function asker(io: Io, ask: Ask | undefined, useDefaults: boolean, command: string) {
   return async function get<T>(q: Question<T>): Promise<T | null> {
     if (useDefaults || !ask) {
       const r: Parsed<T> = q.fallback === undefined ? { error: "nothing detected" } : q.parse(q.fallback);
       if ("value" in r) return r.value;
-      io.err(`${command}: ${q.label}: ${r.error}. Run without ${flag} to enter it.`);
+      io.err(`${command}: ${q.label}: ${r.error}. Run without --default to enter it.`);
       return null;
     }
     for (;;) {

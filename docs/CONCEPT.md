@@ -789,7 +789,7 @@ track folders, GitHub repo, default budget → writes `.agents/project.yaml`; gi
 - Offers detected defaults: base branch from `origin/HEAD`, `<pm> run verify` when `package.json` has a
   `verify` script (package manager from the lockfile), `client/ frontend/ web/` → FE, `server/ backend/ api/`
   → BE, `tests/ test/ e2e/` + `**/*.test.*` → tests, repo from the `origin` remote.
-  `mas init --yes` accepts them without asking and stops if one is missing.
+  `mas init --default` accepts them without asking and stops if one is missing.
 - Runs from anywhere inside the project's git repo. Refuses outside a git repo, inside
   `~/Development/mas` or the knowledge base, and when `project.yaml` already exists (it never overwrites).
 - Doesn't commit: you review and commit `project.yaml` and `.gitignore`.

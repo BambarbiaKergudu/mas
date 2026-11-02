@@ -25,7 +25,7 @@ Usage: mas <command> [options]
 Commands:
   install     Set up mas on this machine (checks, build, link, knowledge base)
   init        Set up the current project: writes .agents/project.yaml
-              --yes  accept the detected values without asking
+              --default  accept the detected values without asking
   new <name>  Create a feature: branch feat/<id>-<name>, feature folder, state.yaml
               --phases design,testing,…  optional phases (mandatory ones are always on)
               --tracks fe,be  --budget 8  --request "what it should do"
@@ -150,14 +150,14 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
     }
     case "init": {
       const flags = args.slice(1);
-      const bad = flags.find((f) => f !== "--yes" && f !== "-y");
+      const bad = flags.find((f) => f !== "--default");
       if (bad) {
-        io.err(`mas init: unknown option '${bad}'. Usage: mas init [--yes]`);
+        io.err(`mas init: unknown option '${bad}'. Usage: mas init [--default]`);
         return 1;
       }
       const config = await configOrReport(env);
       if (!config) return 1;
-      return init({ sys, masRoot, config }, io, env.ask, { yes: flags.length > 0 });
+      return init({ sys, masRoot, config }, io, env.ask, { useDefaults: flags.length > 0 });
     }
     default:
       io.err(`mas: unknown command '${command}'. Run 'mas help'.`);

@@ -9,7 +9,7 @@ import type { Sys } from "./sys.js";
 
 export interface InitOptions {
   /** Accept every detected default without asking. */
-  yes: boolean;
+  useDefaults: boolean;
 }
 
 export const GITIGNORE_LINES = [".agents/**/.staging/", ".agents/**/runs/"];
@@ -127,15 +127,15 @@ export async function init(ctx: Ctx, io: Io, ask: Ask | undefined, opts: InitOpt
     io.err(`mas init: ${file} already exists. Edit it by hand; mas init never overwrites it.`);
     return 1;
   }
-  if (!opts.yes && !ask) {
-    io.err("mas init: needs a terminal to ask questions. Use --yes to accept the detected values.");
+  if (!opts.useDefaults && !ask) {
+    io.err("mas init: needs a terminal to ask questions. Use --default to accept the detected values.");
     return 1;
   }
 
   const d = await detect(sys, root);
   io.out(`mas init — ${root}`);
 
-  const get = asker(io, ask, opts.yes, "mas init", "--yes");
+  const get = asker(io, ask, opts.useDefaults, "mas init");
 
   const baseBranch = await get<string>({
     label: "Base branch",
@@ -166,8 +166,8 @@ export async function init(ctx: Ctx, io: Io, ask: Ask | undefined, opts: InitOpt
       else delete tracks[t];
     }
     if (Object.keys(tracks).length) break;
-    if (opts.yes) {
-      io.err("mas init: no FE or BE folders found. Run without --yes to enter them.");
+    if (opts.useDefaults) {
+      io.err("mas init: no FE or BE folders found. Run without --default to enter them.");
       return 1;
     }
     io.out("  at least one track needs folders");

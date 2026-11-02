@@ -129,7 +129,7 @@ export async function newFeature(ctx: Ctx, io: Io, ask: Ask | undefined, opts: N
   }
 
   io.out(`mas new — ${name}`);
-  const get = asker(io, ask, opts.useDefaults, "mas new", "--default");
+  const get = asker(io, ask, opts.useDefaults, "mas new");
   /** A flag value goes through the same parser as an answer; a bad flag stops. */
   async function value<T>(flag: string | undefined, label: string, fallback: string | undefined, parse: (a: string) => Parsed<T>): Promise<T | null> {
     if (flag === undefined) return get({ label, fallback, parse });
