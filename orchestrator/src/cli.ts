@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { ConfigError, loadConfig, type Config } from "./config.js";
 import { formatResults, runChecks } from "./doctor.js";
 import { install, type Io } from "./install.js";
 import { realSys, type Sys } from "./sys.js";
@@ -54,15 +55,31 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
       io.out(pkg.version);
       return 0;
     case "doctor": {
-      const results = await runChecks({ sys, masRoot });
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      const results = await runChecks({ sys, masRoot, config });
       io.out(formatResults(results));
       return results.some((r) => r.level === "fail") ? 1 : 0;
     }
-    case "install":
-      return install({ sys, masRoot }, io);
+    case "install": {
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      return install({ sys, masRoot, config }, io);
+    }
     default:
       io.err(`mas: unknown command '${command}'. Run 'mas help'.`);
       return 1;
+  }
+}
+
+/** Loads config.yaml; on a problem prints every error and returns null. */
+async function configOrReport({ sys, io, masRoot }: Env): Promise<Config | null> {
+  try {
+    return await loadConfig(sys, masRoot);
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    io.err(`mas: ${e.message}`);
+    return null;
   }
 }
 

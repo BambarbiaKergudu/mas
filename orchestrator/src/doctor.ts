@@ -1,13 +1,7 @@
 import { join } from "node:path";
+import type { Config } from "./config.js";
 import type { Sys } from "./sys.js";
 
-// Defaults until config.yaml exists (CONCEPT.md sections 9.3, 12.5, 15).
-export const WRAPPER = "/usr/local/bin/safe-claude";
-export const PREFLIGHT = "/usr/local/libexec/claude-preflight";
-export const KEYCHAIN_SERVICE = "anthropic-api-key";
-/** Knowledge base folder, relative to the home folder. */
-export const KB_DIR = "Development/mas-knowledge";
-export const KB_REMOTE = "https://github.com/BambarbiaKergudu/mas-knowledge.git";
 export const MIN_NODE_MAJOR = 24;
 export const MIN_GIT = [2, 20] as const;
 
@@ -15,6 +9,7 @@ export interface Ctx {
   sys: Sys;
   /** Root of the mas repo (the folder containing bin/ and orchestrator/). */
   masRoot: string;
+  config: Config;
 }
 
 /** `problem` becomes a failure for required checks and a warning for optional ones. */
@@ -152,23 +147,25 @@ export const CHECKS: Check[] = [
     group: "Claude & API key",
     name: "wrapper",
     required: true,
-    async run({ sys }) {
-      const s = await sys.stat(WRAPPER);
-      if (!s) return problem(`${WRAPPER} missing`, "CONCEPT.md section 15, step 6");
-      if (s.uid !== 0) return problem(`${WRAPPER} not owned by root`, `sudo chown root:wheel ${WRAPPER}`);
-      if (s.mode & 0o022) return problem(`${WRAPPER} writable by non-root`, `sudo chmod 755 ${WRAPPER}`);
-      if (!(s.mode & 0o001)) return problem(`${WRAPPER} not executable`, `sudo chmod 755 ${WRAPPER}`);
-      return ok(`${WRAPPER} (root, ${s.mode.toString(8)})`);
+    async run({ sys, config }) {
+      const wrapper = config.claude.command;
+      const s = await sys.stat(wrapper);
+      if (!s) return problem(`${wrapper} missing`, "CONCEPT.md section 15, step 6");
+      if (s.uid !== 0) return problem(`${wrapper} not owned by root`, `sudo chown root:wheel ${wrapper}`);
+      if (s.mode & 0o022) return problem(`${wrapper} writable by non-root`, `sudo chmod 755 ${wrapper}`);
+      if (!(s.mode & 0o001)) return problem(`${wrapper} not executable`, `sudo chmod 755 ${wrapper}`);
+      return ok(`${wrapper} (root, ${s.mode.toString(8)})`);
     },
   },
   {
     group: "Claude & API key",
     name: "claude",
     required: true,
-    async run({ sys }) {
-      const script = await sys.readFile(WRAPPER);
+    async run({ sys, config }) {
+      const wrapper = config.claude.command;
+      const script = await sys.readFile(wrapper);
       const target = script ? wrapperTarget(script) : null;
-      if (!target) return problem(`no 'exec <path>' line in ${WRAPPER}`, "CONCEPT.md section 15, wrapper");
+      if (!target) return problem(`no 'exec <path>' line in ${wrapper}`, "CONCEPT.md section 15, wrapper");
       const r = await sys.exec(target, ["--version"]);
       if (r.code === 127) return problem(`${target} not found`, "fix the exec path in the wrapper (`which claude`)");
       if (r.code !== 0) return problem(`${target} --version failed`);
@@ -179,29 +176,31 @@ export const CHECKS: Check[] = [
     group: "Claude & API key",
     name: "preflight",
     required: true,
-    async run({ sys }) {
-      const s = await sys.stat(PREFLIGHT);
-      if (!s) return problem(`${PREFLIGHT} missing`, "CONCEPT.md section 15, step 4");
-      if (s.uid !== 0) return problem(`${PREFLIGHT} not owned by root`, `sudo chown root:wheel ${PREFLIGHT}`);
-      if (s.mode & 0o077) return problem(`${PREFLIGHT} readable by non-root (${s.mode.toString(8)})`, `sudo chmod 700 ${PREFLIGHT}`);
-      return ok(`${PREFLIGHT} (root, 700)`);
+    async run({ sys, config }) {
+      const preflight = config.claude.preflight;
+      const s = await sys.stat(preflight);
+      if (!s) return problem(`${preflight} missing`, "CONCEPT.md section 15, step 4");
+      if (s.uid !== 0) return problem(`${preflight} not owned by root`, `sudo chown root:wheel ${preflight}`);
+      if (s.mode & 0o077) return problem(`${preflight} readable by non-root (${s.mode.toString(8)})`, `sudo chmod 700 ${preflight}`);
+      return ok(`${preflight} (root, 700)`);
     },
   },
   {
     group: "Claude & API key",
     name: "sudo rule",
     required: true,
-    async run({ sys }) {
+    async run({ sys, config }) {
+      const preflight = config.claude.preflight;
       // -k: ignore cached sudo credentials, so only the NOPASSWD rule can make this pass.
-      const plain = await sys.exec("sudo", ["-n", "-k", PREFLIGHT]);
+      const plain = await sys.exec("sudo", ["-n", "-k", preflight]);
       if (plain.code !== 0) {
         return /password is required/i.test(plain.stderr)
           ? problem("no NOPASSWD rule for preflight", "CONCEPT.md section 15, step 5")
           : problem("preflight blocked the launch (kill switch or one of your checks)");
       }
-      const withArgs = await sys.exec("sudo", ["-n", "-k", PREFLIGHT, "doctor-test"]);
+      const withArgs = await sys.exec("sudo", ["-n", "-k", preflight, "doctor-test"]);
       if (withArgs.code === 0) {
-        return problem("rule also allows arguments", `end the sudoers line with ${PREFLIGHT} ""`);
+        return problem("rule also allows arguments", `end the sudoers line with ${preflight} ""`);
       }
       return ok("preflight runs without password, arguments rejected");
     },
@@ -210,19 +209,21 @@ export const CHECKS: Check[] = [
     group: "Claude & API key",
     name: "keychain item",
     required: true,
-    async run({ sys }) {
+    async run({ sys, config }) {
+      const service = config.claude.keychainService;
       // Without -w, `security` prints only the item's attributes, never the key.
-      const r = await sys.exec("security", ["find-generic-password", "-s", KEYCHAIN_SERVICE]);
+      const r = await sys.exec("security", ["find-generic-password", "-s", service]);
       return r.code === 0
-        ? ok(`service '${KEYCHAIN_SERVICE}'`)
-        : problem(`no Keychain item '${KEYCHAIN_SERVICE}'`, "CONCEPT.md section 15, step 2");
+        ? ok(`service '${service}'`)
+        : problem(`no Keychain item '${service}'`, "CONCEPT.md section 15, step 2");
     },
   },
   {
     group: "Claude & API key",
     name: "apiKeyHelper",
     required: true,
-    async run({ sys }) {
+    async run({ sys, config }) {
+      const service = config.claude.keychainService;
       const file = join(sys.home, ".claude/settings.json");
       const text = await sys.readFile(file);
       if (text === null) return problem(`${file} missing`, "CONCEPT.md section 15, step 8");
@@ -232,7 +233,7 @@ export const CHECKS: Check[] = [
       } catch {
         return problem(`${file} is not valid JSON`);
       }
-      if (typeof helper === "string" && helper.includes(KEYCHAIN_SERVICE)) return ok("reads the key from Keychain");
+      if (typeof helper === "string" && helper.includes(service)) return ok("reads the key from Keychain");
       return problem("apiKeyHelper not set to the Keychain item", "CONCEPT.md section 15, step 8");
     },
   },
@@ -266,11 +267,11 @@ export const CHECKS: Check[] = [
     group: "mas",
     name: "knowledge base",
     required: false,
-    async run({ sys }) {
-      const dir = join(sys.home, KB_DIR);
+    async run({ sys, config }) {
+      const { path: dir, remote: url } = config.knowledgeBase;
       if (!(await sys.stat(join(dir, ".git")))?.isDirectory) return problem(`${dir} missing`, "mas install");
       const remote = await sys.exec("git", ["-C", dir, "remote", "get-url", "origin"]);
-      if (remote.code !== 0) return problem("no GitHub remote", `git -C ${dir} remote add origin ${KB_REMOTE}`);
+      if (remote.code !== 0) return problem("no GitHub remote", `git -C ${dir} remote add origin ${url}`);
       // Compares with the last known GitHub state; no network access.
       const status = await sys.exec("git", ["-C", dir, "status", "--porcelain", "--branch"]);
       const ahead = /\[ahead (\d+)/.exec(status.stdout)?.[1];

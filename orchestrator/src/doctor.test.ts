@@ -2,8 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   CHECKS,
-  PREFLIGHT,
-  WRAPPER,
   formatResults,
   ghTokenKind,
   hasKeyAssignment,
@@ -12,19 +10,19 @@ import {
   wrapperTarget,
   type Result,
 } from "./doctor.js";
-import { CLAUDE, HOME, KB, ROOT, healthyMachine as healthy } from "./testing.js";
+import { CLAUDE, CONFIG, HOME, KB, PREFLIGHT, ROOT, WRAPPER, healthyMachine as healthy } from "./testing.js";
 import type { Sys } from "./sys.js";
 
 async function check(sys: Sys, name: string): Promise<Result> {
   const c = CHECKS.find((c) => c.name === name);
   assert.ok(c, `no check named ${name}`);
-  const [r] = await runChecks({ sys, masRoot: ROOT }, [c]);
+  const [r] = await runChecks({ sys, masRoot: ROOT, config: CONFIG }, [c]);
   assert.ok(r);
   return r;
 }
 
 test("healthy machine passes every check", async () => {
-  const results = await runChecks({ sys: healthy(), masRoot: ROOT });
+  const results = await runChecks({ sys: healthy(), masRoot: ROOT, config: CONFIG });
   const bad = results.filter((r) => r.level !== "ok");
   assert.deepEqual(bad, []);
   assert.match(formatResults(results), /All checks passed$/);
@@ -99,7 +97,7 @@ test("results never contain the key", async () => {
   const sys = healthy();
   sys.env.ANTHROPIC_API_KEY = "sk-ant-secret";
   sys.files[`${HOME}/.zshrc`] = "export ANTHROPIC_API_KEY=sk-ant-secret\n";
-  const out = formatResults(await runChecks({ sys, masRoot: ROOT }));
+  const out = formatResults(await runChecks({ sys, masRoot: ROOT, config: CONFIG }));
   assert.doesNotMatch(out, /sk-ant-secret/);
 });
 

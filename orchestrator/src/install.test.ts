@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { KB_FOLDERS, KB_INDEX, install } from "./install.js";
-import { KB_REMOTE } from "./doctor.js";
-import { HOME, KB, ROOT, healthyMachine, type FakeMachine } from "./testing.js";
+import { CONFIG, HOME, KB, KB_REMOTE, ROOT, healthyMachine, type FakeMachine } from "./testing.js";
 const LINK = `${HOME}/.local/bin/mas`;
 
 /** Healthy machine before mas install: no link, no knowledge base. */
@@ -17,7 +16,7 @@ function freshMachine(): FakeMachine {
 async function runInstall(m: FakeMachine) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await install({ sys: m, masRoot: ROOT }, {
+  const code = await install({ sys: m, masRoot: ROOT, config: CONFIG }, {
     out: (l) => out.push(l),
     err: (l) => err.push(l),
   });

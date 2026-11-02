@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { CHECKS, KB_DIR, KB_REMOTE, formatResults, runChecks, type Ctx } from "./doctor.js";
+import { CHECKS, formatResults, runChecks, type Ctx } from "./doctor.js";
 import type { ExecResult, Sys } from "./sys.js";
 
 export interface Io {
@@ -40,7 +40,7 @@ function tail(text: string, lines = 15): string {
  * Never installs third-party tools and never touches ~/.claude or shell configs.
  */
 export async function install(ctx: Ctx, io: Io): Promise<number> {
-  const { sys, masRoot } = ctx;
+  const { sys, masRoot, config } = ctx;
 
   io.out("1/4 Checking the machine");
   // The "mas" group (link, knowledge base) is what install fixes, so it doesn't block.
@@ -86,10 +86,10 @@ export async function install(ctx: Ctx, io: Io): Promise<number> {
   }
 
   io.out("4/4 Knowledge base");
-  const kb = join(sys.home, KB_DIR);
+  const { path: kb, remote: url } = config.knowledgeBase;
   if (await sys.exists(kb)) {
     io.out(`  ✓ ${kb} already exists, left unchanged`);
-  } else if (!(await setupKnowledgeBase(sys, kb, io))) {
+  } else if (!(await setupKnowledgeBase(sys, kb, url, io))) {
     return 1;
   }
 
@@ -101,7 +101,7 @@ export async function install(ctx: Ctx, io: Io): Promise<number> {
  * Clones the knowledge base from GitHub, or creates it when the GitHub repo is empty or missing.
  * Returns false (after reporting) when install must stop.
  */
-async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean> {
+async function setupKnowledgeBase(sys: Sys, kb: string, url: string, io: Io): Promise<boolean> {
   const git = (args: string[], cwd?: string) =>
     sys.exec("git", args, { cwd, timeoutMs: LONG_TIMEOUT_MS, env: GIT_NO_PROMPT });
   const fail = (what: string, r: ExecResult, extra = "") => {
@@ -109,16 +109,16 @@ async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean
     return false;
   };
 
-  const remote = await git(["ls-remote", "--heads", KB_REMOTE]);
+  const remote = await git(["ls-remote", "--heads", url]);
   if (remote.code === 0 && remote.stdout.trim()) {
-    const r = await git(["clone", "-q", KB_REMOTE, kb]);
+    const r = await git(["clone", "-q", url, kb]);
     if (r.code !== 0) return fail("git clone", r);
-    io.out(`  ✓ cloned ${KB_REMOTE} into ${kb}`);
+    io.out(`  ✓ cloned ${url} into ${kb}`);
     return true;
   }
   // A private repo the token can't see also reports "not found".
   const repoMissing = remote.code !== 0 && /not found/i.test(remote.stderr);
-  if (remote.code !== 0 && !repoMissing) return fail(`reaching ${KB_REMOTE}`, remote, "\n    Nothing was created.");
+  if (remote.code !== 0 && !repoMissing) return fail(`reaching ${url}`, remote, "\n    Nothing was created.");
 
   for (const folder of KB_FOLDERS) {
     await sys.mkdir(join(kb, folder));
@@ -131,7 +131,7 @@ async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean
     ["init", "-b", "main"],
     ["add", "-A"],
     ["commit", "-q", "-m", "Initialize knowledge base"],
-    ["remote", "add", "origin", KB_REMOTE],
+    ["remote", "add", "origin", url],
   ];
   for (const args of steps) {
     const r = await git(args, kb);
@@ -142,7 +142,7 @@ async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean
 
   if (repoMissing) {
     io.out(`  ✓ ${created}`);
-    io.out(`  ! ${KB_REMOTE} not found (or your token has no access).`);
+    io.out(`  ! ${url} not found (or your token has no access).`);
     io.out(`    Create it on GitHub (private, empty), add it to your token, then: ${pushLater}`);
     return true;
   }
@@ -152,6 +152,6 @@ async function setupKnowledgeBase(sys: Sys, kb: string, io: Io): Promise<boolean
     io.out(`  ! push failed, the commit is only local. Later: ${pushLater}\n${tail(push.stderr)}`);
     return true;
   }
-  io.out(`  ✓ ${created}, pushed to ${KB_REMOTE}`);
+  io.out(`  ✓ ${created}, pushed to ${url}`);
   return true;
 }

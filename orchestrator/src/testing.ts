@@ -1,12 +1,20 @@
 // Test helper: an in-memory machine. Not used by the CLI itself.
+import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { KB_REMOTE, PREFLIGHT, WRAPPER } from "./doctor.js";
+import { parseConfig } from "./config.js";
 import type { ExecResult, FileInfo, Sys } from "./sys.js";
 
 export const HOME = "/Users/me";
 export const ROOT = "/Users/me/Development/mas";
 export const CLAUDE = "/Users/me/.local/bin/claude";
-export const KB = "/Users/me/Development/mas-knowledge";
+
+/** The real config.yaml from the repo, so tests also prove it is valid. */
+export const CONFIG_TEXT = readFileSync(new URL("../../config.yaml", import.meta.url), "utf8");
+export const CONFIG = parseConfig(CONFIG_TEXT, HOME);
+export const WRAPPER = CONFIG.claude.command;
+export const PREFLIGHT = CONFIG.claude.preflight;
+export const KB = CONFIG.knowledgeBase.path;
+export const KB_REMOTE = CONFIG.knowledgeBase.remote;
 
 export interface FakeMachine extends Sys {
   /** Responses keyed by the full command line, e.g. "git --version". */
@@ -54,6 +62,7 @@ export function healthyMachine(): FakeMachine {
     [`git -C ${KB} status --porcelain --branch`]: ok("## main...origin/main\n"),
   };
   const files: Record<string, string> = {
+    [`${ROOT}/config.yaml`]: CONFIG_TEXT,
     [WRAPPER]: `#!/bin/bash\nsudo -n ${PREFLIGHT} || exit 1\nexec ${CLAUDE} "$@"\n`,
     [`${HOME}/.claude/settings.json`]: JSON.stringify({
       apiKeyHelper: "/usr/bin/security find-generic-password -s anthropic-api-key -w",
