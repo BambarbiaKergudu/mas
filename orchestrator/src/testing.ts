@@ -102,7 +102,7 @@ export function healthyMachine(): FakeMachine {
     async readdir(dir) {
       const names = new Set<string>();
       for (const p of [...Object.keys(files), ...Object.keys(stats), ...Object.keys(links)]) {
-        if (dirname(p) === dir) names.add(p.slice(dir.length + 1));
+        if (p.startsWith(`${dir}/`)) names.add(p.slice(dir.length + 1).split("/")[0] as string);
       }
       return names.size || stats[dir]?.isDirectory ? [...names].sort() : null;
     },
@@ -121,6 +121,12 @@ export function healthyMachine(): FakeMachine {
     async symlink(target, p) {
       links[p] = links[target] ?? target;
     },
+    async remove(p) {
+      for (const map of [files, stats, links]) {
+        for (const k of Object.keys(map)) if (k === p || k.startsWith(`${p}/`)) delete map[k];
+      }
+    },
+    now: () => Date.parse("2026-11-02T09:30:00Z"),
     env: { PATH: `/opt/homebrew/bin:${HOME}/.local/bin:/usr/bin` },
     home: HOME,
     cwd: HOME,

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { GITIGNORE_LINES, ciMismatch, githubRepoFromUrl, init, type Ask } from "./init.js";
+import { GITIGNORE_LINES, ciMismatch, githubRepoFromUrl, init } from "./init.js";
+import type { Ask } from "./prompt.js";
 import { parseProject } from "./project.js";
 import { CONFIG, KB, ROOT, healthyMachine, type FakeMachine } from "./testing.js";
 

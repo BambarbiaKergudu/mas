@@ -123,6 +123,7 @@ Obsidian is only a viewer. mas works with Obsidian closed.
     └── features/
         └── 0002-password-reset/
             ├── state.yaml            # written ONLY by the orchestrator
+            ├── request.md            # your raw request, from `mas new` (input to Intake)
             ├── brief.md  requirements.md  design.md  plan.md  acceptance.md
             ├── contrib/              # contributor files (security.md, test-plan.md, …)
             ├── handoffs/             # implementer handoffs per run
@@ -320,8 +321,12 @@ if both tracks have findings, both fix runs go in parallel.
 ```yaml
 feature: 0002-password-reset
 mas_version: 3f2a91c            # ~/Development/mas commit at `mas new`; `mas continue` warns if changed
+created: 2026-10-20T09:15Z      # UTC
+base_branch: main
+branch: feat/0002-password-reset
 mode: auto                      # auto | manual
 phases: [intake, clarify, design, planning, implementation, testing, reviewing, acceptance, publish, save_kb]
+skipped: [security_audit, deploy]
 tracks: [be, fe]
 current: reviewing
 status: running                 # running | waiting_approval | waiting_answer | paused | stopped | done
@@ -535,7 +540,7 @@ write_paths:
 
 phases:
   intake:         { owner: architect, mandatory: true }
-  clarify:        { owner: user, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
+  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
   design:         { owner: ux }
   planning:       { owner: architect, mandatory: true, contributors: [security, qa, ux, devops] }
   implementation: { owner: [fe-dev, be-dev], mandatory: true, parallel: true }
@@ -794,6 +799,16 @@ track folders, GitHub repo, default budget → writes `.agents/project.yaml`; gi
 Asks phases (mandatory always on), tracks, budget → checks clean tree → creates
 `feat/<id>-<name>` from the base branch → creates the feature folder → records `mas_version` →
 opens the herdr workspace → starts Intake.
+
+- Also asks for the **raw request** (a sentence or two; Clarify refines it) → `request.md`.
+- Every question has a flag (`--phases`, `--tracks`, `--budget`, `--request`); `--default` takes the defaults
+  (optional phases: testing, reviewing; all project tracks; the project budget) but still needs `--request`.
+  Only one track in `project.yaml` → no tracks question.
+- `<id>` is the next 4-digit number past every feature folder (working copy and base branch) **and** every
+  `feat/` branch, local or on `origin`, so an open feature's number is never reused.
+- Commits the feature folder (`mas: start <id>-<name>`). If that fails (e.g. a project hook), everything
+  is undone: folder deleted, previous branch checked out, new branch deleted.
+- Until the phase runner exists, the feature is left `status: stopped` at Intake; `mas continue` starts it.
 
 ### 14.4 `mas update`
 

@@ -30,6 +30,12 @@ export interface Project {
   roles: Partial<Record<Role, Partial<{ model: Model; effort: Effort }>>>;
 }
 
+/** Top folder of the git repo containing the current directory, or null outside one. */
+export async function gitRoot(sys: Sys): Promise<string | null> {
+  const r = await sys.exec("git", ["-C", sys.cwd, "rev-parse", "--show-toplevel"]);
+  return r.code === 0 ? r.stdout.trim() : null;
+}
+
 /** Reads and validates .agents/project.yaml under `root`. Returns null when it doesn't exist. */
 export async function loadProject(sys: Sys, root: string): Promise<Project | null> {
   const file = join(root, PROJECT_FILE);

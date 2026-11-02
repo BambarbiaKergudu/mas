@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 
 export interface ExecResult {
@@ -36,6 +36,10 @@ export interface Sys {
   mkdir(path: string): Promise<void>;
   writeFile(path: string, content: string): Promise<void>;
   symlink(target: string, path: string): Promise<void>;
+  /** Deletes a file or a whole directory; only for things mas itself just created. */
+  remove(path: string): Promise<void>;
+  /** Milliseconds since the epoch. */
+  now(): number;
   env: Record<string, string | undefined>;
   home: string;
   cwd: string;
@@ -109,6 +113,10 @@ export const realSys: Sys = {
   async symlink(target, path) {
     await symlink(target, path);
   },
+  async remove(path) {
+    await rm(path, { recursive: true, force: true });
+  },
+  now: () => Date.now(),
   env: process.env,
   home: homedir(),
   cwd: process.cwd(),
