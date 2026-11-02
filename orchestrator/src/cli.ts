@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { formatResults, runChecks } from "./doctor.js";
+import { install, type Io } from "./install.js";
 import { realSys, type Sys } from "./sys.js";
 
 const pkg = JSON.parse(
@@ -16,48 +17,55 @@ const HELP = `mas ${pkg.version} — multi-agent system
 Usage: mas <command> [options]
 
 Commands:
+  install     Set up mas on this machine (checks, build, link, knowledge base)
   doctor      Check tools, Claude/API key setup and GitHub access
   help        Show this help
   version     Show the mas version
 
-More commands (install, init, new, …) are not implemented yet.
+More commands (init, new, …) are not implemented yet.
 See docs/CONCEPT.md section 8.`;
 
-export interface Result {
-  code: number;
-  stdout: string;
-  stderr: string;
+export interface Env {
+  sys: Sys;
+  io: Io;
+  masRoot: string;
 }
 
-export async function run(args: string[], sys: Sys = realSys): Promise<Result> {
+const defaultEnv: Env = {
+  sys: realSys,
+  io: { out: (l) => console.log(l), err: (l) => console.error(l) },
+  masRoot: MAS_ROOT,
+};
+
+/** Runs one mas command and returns its exit code. */
+export async function run(args: string[], env: Env = defaultEnv): Promise<number> {
+  const { sys, io, masRoot } = env;
   const [command] = args;
   switch (command) {
     case undefined:
     case "help":
     case "-h":
     case "--help":
-      return { code: 0, stdout: HELP, stderr: "" };
+      io.out(HELP);
+      return 0;
     case "version":
     case "-v":
     case "--version":
-      return { code: 0, stdout: pkg.version, stderr: "" };
+      io.out(pkg.version);
+      return 0;
     case "doctor": {
-      const results = await runChecks({ sys, masRoot: MAS_ROOT });
-      const failed = results.some((r) => r.level === "fail");
-      return { code: failed ? 1 : 0, stdout: formatResults(results), stderr: "" };
+      const results = await runChecks({ sys, masRoot });
+      io.out(formatResults(results));
+      return results.some((r) => r.level === "fail") ? 1 : 0;
     }
+    case "install":
+      return install({ sys, masRoot }, io);
     default:
-      return {
-        code: 1,
-        stdout: "",
-        stderr: `mas: unknown command '${command}'. Run 'mas help'.`,
-      };
+      io.err(`mas: unknown command '${command}'. Run 'mas help'.`);
+      return 1;
   }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const { code, stdout, stderr } = await run(process.argv.slice(2));
-  if (stdout) console.log(stdout);
-  if (stderr) console.error(stderr);
-  process.exitCode = code;
+  process.exitCode = await run(process.argv.slice(2));
 }

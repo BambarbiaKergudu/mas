@@ -1,0 +1,99 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { KB_FOLDERS, KB_INDEX, install } from "./install.js";
+import { HOME, ROOT, healthyMachine, type FakeMachine } from "./testing.js";
+
+const KB = `${HOME}/Development/mas-knowledge`;
+const LINK = `${HOME}/.local/bin/mas`;
+
+/** Healthy machine before mas install: no link, no knowledge base. */
+function freshMachine(): FakeMachine {
+  const m = healthyMachine();
+  delete m.links[LINK];
+  delete m.stats[KB];
+  delete m.stats[`${KB}/.git`];
+  return m;
+}
+
+async function runInstall(m: FakeMachine) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await install({ sys: m, masRoot: ROOT }, {
+    out: (l) => out.push(l),
+    err: (l) => err.push(l),
+  });
+  return { code, stdout: out.join("\n"), stderr: err.join("\n") };
+}
+
+test("fresh machine: builds, links and creates the knowledge base", async () => {
+  const m = freshMachine();
+  const r = await runInstall(m);
+  assert.equal(r.code, 0, r.stderr);
+
+  assert.ok(m.calls.includes(`${ROOT}/orchestrator$ npm ci`));
+  assert.ok(m.calls.includes(`${ROOT}/orchestrator$ npm run build`));
+  assert.equal(m.links[LINK], `${ROOT}/bin/mas`);
+
+  for (const f of KB_FOLDERS) assert.equal(m.files[`${KB}/${f}/.gitkeep`], "");
+  assert.ok(m.stats[`${KB}/attachments`]);
+  assert.match(m.files[`${KB}/.gitignore`] ?? "", /^attachments\/$/m);
+  assert.equal(m.files[`${KB}/INDEX.md`], KB_INDEX);
+  assert.deepEqual(
+    m.calls.filter((c) => c.startsWith(KB)),
+    [`${KB}$ git init -b main`, `${KB}$ git add -A`, `${KB}$ git commit -q -m Initialize knowledge base`],
+  );
+});
+
+test("failed required check stops before changing anything", async () => {
+  const m = freshMachine();
+  delete m.execs["gitleaks version"];
+  const r = await runInstall(m);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /Nothing was changed/);
+  assert.ok(!m.calls.some((c) => c.includes("npm ci")));
+  assert.equal(m.links[LINK], undefined);
+  assert.equal(m.files[`${KB}/INDEX.md`], undefined);
+});
+
+test("missing link and knowledge base don't block install", async () => {
+  const r = await runInstall(freshMachine());
+  assert.doesNotMatch(r.stdout, /warning/);
+});
+
+test("build failure stops and shows npm's output", async () => {
+  const m = freshMachine();
+  m.execs["npm ci"] = { code: 1, stdout: "", stderr: "npm error ERESOLVE could not resolve" };
+  const r = await runInstall(m);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /npm ci failed:[\s\S]*ERESOLVE/);
+  assert.equal(m.links[LINK], undefined);
+});
+
+test("re-running on an installed machine changes nothing", async () => {
+  const m = healthyMachine();
+  const before = JSON.stringify({ files: m.files, links: m.links });
+  const r = await runInstall(m);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /already linked/);
+  assert.match(r.stdout, /already exists, left unchanged/);
+  assert.equal(JSON.stringify({ files: m.files, links: m.links }), before);
+  assert.ok(!m.calls.some((c) => c.startsWith(KB)));
+});
+
+test("a foreign file at ~/.local/bin/mas is never overwritten", async () => {
+  const m = freshMachine();
+  m.links[LINK] = "/opt/other/mas";
+  const r = await runInstall(m);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /already exists and points to \/opt\/other\/mas/);
+  assert.equal(m.links[LINK], "/opt/other/mas");
+  assert.equal(m.files[`${KB}/INDEX.md`], undefined);
+});
+
+test("~/.local/bin missing from PATH gives a hint", async () => {
+  const m = freshMachine();
+  m.env.PATH = "/usr/bin";
+  const r = await runInstall(m);
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /not in PATH/);
+});

@@ -12,79 +12,8 @@ import {
   wrapperTarget,
   type Result,
 } from "./doctor.js";
-import type { ExecResult, FileInfo, Sys } from "./sys.js";
-
-const HOME = "/Users/me";
-const ROOT = "/Users/me/Development/mas";
-const CLAUDE = "/Users/me/.local/bin/claude";
-
-/** A machine where every check passes; tests override single pieces. */
-function healthy(): Sys & {
-  execs: Record<string, ExecResult>;
-  files: Record<string, string>;
-  stats: Record<string, FileInfo>;
-  links: Record<string, string>;
-} {
-  const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
-  const execs: Record<string, ExecResult> = {
-    "npm --version": ok("11.20.0"),
-    "git --version": ok("git version 2.39.5 (Apple Git-154)"),
-    "gitleaks version": ok("8.30.0"),
-    "osv-scanner --version": ok("osv-scanner version: 2.3.0"),
-    "socket --version": ok("1.1.0"),
-    "herdr --version": ok("herdr 0.9.1"),
-    "semgrep --version": ok("1.140.0"),
-    [`${CLAUDE} --version`]: ok("3.1.4 (Claude Code)"),
-    [`sudo -n -k ${PREFLIGHT}`]: ok(""),
-    [`sudo -n -k ${PREFLIGHT} doctor-test`]: {
-      code: 1,
-      stdout: "",
-      stderr: "sudo: a password is required",
-    },
-    "security find-generic-password -s anthropic-api-key": ok("keychain: ..."),
-    "gh auth status": ok("  - Token: github_pat_*****"),
-  };
-  const files: Record<string, string> = {
-    [WRAPPER]: `#!/bin/bash\nsudo -n ${PREFLIGHT} || exit 1\nexec ${CLAUDE} "$@"\n`,
-    [`${HOME}/.claude/settings.json`]: JSON.stringify({
-      apiKeyHelper: "/usr/bin/security find-generic-password -s anthropic-api-key -w",
-    }),
-    [`${HOME}/.zshrc`]: 'alias claude="/usr/local/bin/safe-claude"\n',
-  };
-  const dir = { uid: 501, mode: 0o755, isDirectory: true };
-  const stats: Record<string, FileInfo> = {
-    [WRAPPER]: { uid: 0, mode: 0o755, isDirectory: false },
-    [PREFLIGHT]: { uid: 0, mode: 0o700, isDirectory: false },
-    "/usr/bin/osascript": { uid: 0, mode: 0o755, isDirectory: false },
-    [`${HOME}/Library/Caches/ms-playwright`]: dir,
-    [`${HOME}/Development/mas-knowledge/.git`]: dir,
-  };
-  const links: Record<string, string> = {
-    [`${HOME}/.local/bin/mas`]: `${ROOT}/bin/mas`,
-    [`${ROOT}/bin/mas`]: `${ROOT}/bin/mas`,
-  };
-  return {
-    execs,
-    files,
-    stats,
-    links,
-    async exec(cmd, args) {
-      return execs[[cmd, ...args].join(" ")] ?? { code: 127, stdout: "", stderr: "" };
-    },
-    async stat(p) {
-      return stats[p] ?? null;
-    },
-    async readFile(p) {
-      return files[p] ?? null;
-    },
-    async realpath(p) {
-      return links[p] ?? null;
-    },
-    env: { PATH: `/opt/homebrew/bin:${HOME}/.local/bin:/usr/bin` },
-    home: HOME,
-    nodeVersion: "26.13.0",
-  };
-}
+import { CLAUDE, HOME, ROOT, healthyMachine as healthy } from "./testing.js";
+import type { Sys } from "./sys.js";
 
 async function check(sys: Sys, name: string): Promise<Result> {
   const c = CHECKS.find((c) => c.name === name);
