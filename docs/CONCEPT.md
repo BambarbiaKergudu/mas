@@ -96,7 +96,7 @@ AGENTS.md + roles/<role>.md + phases/<phase>.md + templates/<output>.md + task-s
 mas rules are added **per run** by the orchestrator. They are **not** placed in `~/.claude`, so your
 normal Claude Code use outside mas is unaffected. The project's own `CLAUDE.md` is still loaded.
 
-### 2.2 `~/Development/mas-knowledge` — the knowledge base (separate git repo, Obsidian vault)
+### 2.2 `~/Development/mas-knowledge` — the knowledge base (private GitHub repo, Obsidian vault)
 
 ```
 ~/Development/mas-knowledge/
@@ -444,7 +444,7 @@ To keep red CI rare, the project defines **one** `verify` command used by both t
 
 | Command | When you use it |
 |---|---|
-| `mas install` | once per machine: checks tools, builds mas, links `mas`, creates `~/Development/mas-knowledge` |
+| `mas install` | once per machine: checks tools, builds mas, links `mas`, clones (or creates) `~/Development/mas-knowledge` |
 | `mas doctor` | any time: re-runs all checks (global; inside a project also project checks) |
 | `mas update` | update mas: `git pull` + `npm ci` + rebuild + config migration + doctor. **Blocked while a feature is in progress** |
 | `mas init` | once per project: creates `.agents/project.yaml`, git-ignores `runs/` and `.staging/` |
@@ -611,7 +611,9 @@ Context… Decision… Consequences… Links: [[auth-patterns]]
 - The librarian (Sonnet 5.5 / medium) runs **after every feature** (after CI is green) and after ad-hoc
   runs: it merges lessons into existing notes, removes duplicates, resolves contradictions, links notes.
 - Rule: **never** write secrets, tokens or connection strings into notes.
-- Each save is a git commit in `~/Development/mas-knowledge`.
+- Each save is a git commit in `~/Development/mas-knowledge`, **pushed** right after to its private GitHub
+  repo (`BambarbiaKergudu/mas-knowledge`). A failed push is only a warning: the commit stays local, the
+  feature is not stopped, and `mas doctor` reports unpushed commits until the next successful push.
 
 ### 10.3 Search (`kb_search`)
 
@@ -749,7 +751,10 @@ Relevant herdr CLI: `workspace create`, `pane split`, `pane run`, `pane wait-out
 - Verifies the manual setup (section 15): wrapper root-owned, preflight unreadable and runnable
   via `sudo -n`, **no `ANTHROPIC_API_KEY=` line in `~/.zshrc`**.
 - Builds the orchestrator and `kb-search`; links `mas` into `~/.local/bin` (checks PATH).
-- Creates `~/Development/mas-knowledge` if missing (git init, type folders, `.gitignore`, `INDEX.md`).
+- If `~/Development/mas-knowledge` is missing: **clones** it from GitHub. If the GitHub repo is empty or
+  doesn't exist, creates it (git init, type folders, `.gitignore`, `INDEX.md`, remote `origin`) and pushes
+  when the GitHub repo exists. A network or login error stops install without changing anything.
+  An existing folder is never touched.
 - **Never touches `~/.claude`.**
 
 ### 14.2 `mas init` (once per project)
@@ -789,8 +794,8 @@ running on the old key).
 | 8 | In `~/.claude/settings.json`: `"apiKeyHelper": "/usr/bin/security find-generic-password -s anthropic-api-key -w"` | file |
 | 9 | Allow `security` access to the Keychain item when macOS asks ("Always Allow"); `/status` in `claude` shows `Auth token: apiKeyHelper` | macOS prompt / claude |
 | 10 | **Revoke the old key**, then start a new `claude` and check it still answers | Anthropic Console |
-| 11 | `brew install gh`; create a private GitHub repo `mas` (web UI, empty) | terminal / GitHub |
-| 12 | Create a fine-grained token: only selected repos; Contents RW, Pull requests RW, Metadata R. Load it with `gh auth login --with-token`, then `gh auth status` (should say `keyring`) | GitHub / terminal |
+| 11 | `brew install gh`; create private GitHub repos `mas` and `mas-knowledge` (web UI, empty) | terminal / GitHub |
+| 12 | Create a fine-grained token: only selected repos (`mas`, `mas-knowledge`, later each project); Contents RW, Pull requests RW, Metadata R. Load it with `gh auth login --with-token`, then `gh auth status` (should say `keyring`) | GitHub / terminal |
 | 13 | Set git identity **before the first commit**: `git config --global user.name …`, `user.email` = GitHub noreply address (Settings → Emails) | terminal |
 | 14 | `git -C ~/Development/mas init -b main`, commit, `remote add origin`, `gh auth setup-git`, `push -u origin main` | terminal |
 
@@ -910,7 +915,7 @@ $ mas reject --to implementation "reset email has no plain-text version"
                                       ▶ fix USER_REJECTION-001 → Testing ✓ → Reviewing ✓
                                       ⏸ Acceptance 🔔
 $ mas approve                         ▶ Publish: push, PR, CI ✓
-                                      ▶ Save to KB (librarian) → ~/Development/mas-knowledge, INDEX.md rebuilt
+                                      ▶ Save to KB (librarian) → ~/Development/mas-knowledge, INDEX.md rebuilt, pushed
                                       ✓ done
 $ mas costs                           total $6.40 …
   (you review and merge the PR on GitHub)

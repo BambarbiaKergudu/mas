@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 
 export interface ExecResult {
@@ -7,6 +7,13 @@ export interface ExecResult {
   code: number;
   stdout: string;
   stderr: string;
+}
+
+export interface ExecOptions {
+  cwd?: string;
+  timeoutMs?: number;
+  /** Extra variables on top of the current environment. */
+  env?: Record<string, string>;
 }
 
 export interface FileInfo {
@@ -17,19 +24,31 @@ export interface FileInfo {
 
 /** Everything the checks touch on the machine, so tests can replace it. */
 export interface Sys {
-  exec(cmd: string, args: string[]): Promise<ExecResult>;
+  exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
   stat(path: string): Promise<FileInfo | null>;
   readFile(path: string): Promise<string | null>;
   realpath(path: string): Promise<string | null>;
+  /** True for anything at the path, including a broken symlink. */
+  exists(path: string): Promise<boolean>;
+  /** Creates the directory and any missing parents. */
+  mkdir(path: string): Promise<void>;
+  writeFile(path: string, content: string): Promise<void>;
+  symlink(target: string, path: string): Promise<void>;
   env: Record<string, string | undefined>;
   home: string;
   nodeVersion: string;
 }
 
 export const realSys: Sys = {
-  exec(cmd, args) {
+  exec(cmd, args, opts = {}) {
     return new Promise((resolve) => {
-      execFile(cmd, args, { timeout: 15_000, encoding: "utf8" }, (err, stdout, stderr) => {
+      const options = {
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs ?? 15_000,
+        env: opts.env ? { ...process.env, ...opts.env } : process.env,
+        encoding: "utf8",
+      } as const;
+      execFile(cmd, args, options, (err, stdout, stderr) => {
         if (!err) return resolve({ code: 0, stdout, stderr });
         const code =
           (err as NodeJS.ErrnoException).code === "ENOENT"
@@ -62,6 +81,23 @@ export const realSys: Sys = {
     } catch {
       return null;
     }
+  },
+  async exists(path) {
+    try {
+      await lstat(path);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  async mkdir(path) {
+    await mkdir(path, { recursive: true });
+  },
+  async writeFile(path, content) {
+    await writeFile(path, content, "utf8");
+  },
+  async symlink(target, path) {
+    await symlink(target, path);
   },
   env: process.env,
   home: homedir(),

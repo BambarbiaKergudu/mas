@@ -1,0 +1,112 @@
+// Test helper: an in-memory machine. Not used by the CLI itself.
+import { dirname } from "node:path";
+import { KB_REMOTE, PREFLIGHT, WRAPPER } from "./doctor.js";
+import type { ExecResult, FileInfo, Sys } from "./sys.js";
+
+export const HOME = "/Users/me";
+export const ROOT = "/Users/me/Development/mas";
+export const CLAUDE = "/Users/me/.local/bin/claude";
+export const KB = "/Users/me/Development/mas-knowledge";
+
+export interface FakeMachine extends Sys {
+  /** Responses keyed by the full command line, e.g. "git --version". */
+  execs: Record<string, ExecResult>;
+  /** Every exec call, as "cwd$ cmd args". */
+  calls: string[];
+  files: Record<string, string>;
+  stats: Record<string, FileInfo>;
+  /** path → target, for realpath and symlinks. */
+  links: Record<string, string>;
+}
+
+const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
+const DIR: FileInfo = { uid: 501, mode: 0o755, isDirectory: true };
+
+/** A machine where every doctor check passes; tests override single pieces. */
+export function healthyMachine(): FakeMachine {
+  const execs: Record<string, ExecResult> = {
+    "npm --version": ok("11.20.0"),
+    "git --version": ok("git version 2.39.5 (Apple Git-154)"),
+    "gitleaks version": ok("8.30.0"),
+    "osv-scanner --version": ok("osv-scanner version: 2.3.0"),
+    "socket --version": ok("1.1.0"),
+    "herdr --version": ok("herdr 0.9.1"),
+    "semgrep --version": ok("1.140.0"),
+    [`${CLAUDE} --version`]: ok("3.1.4 (Claude Code)"),
+    [`sudo -n -k ${PREFLIGHT}`]: ok(""),
+    [`sudo -n -k ${PREFLIGHT} doctor-test`]: {
+      code: 1,
+      stdout: "",
+      stderr: "sudo: a password is required",
+    },
+    "security find-generic-password -s anthropic-api-key": ok("keychain: ..."),
+    "gh auth status": ok("  - Token: github_pat_*****"),
+    "npm ci": ok(""),
+    "npm run build": ok(""),
+    "git init -b main": ok(""),
+    "git add -A": ok(""),
+    "git commit -q -m Initialize knowledge base": ok(""),
+    [`git ls-remote --heads ${KB_REMOTE}`]: ok("4f2a9c1\trefs/heads/main\n"),
+    [`git clone -q ${KB_REMOTE} ${KB}`]: ok(""),
+    [`git remote add origin ${KB_REMOTE}`]: ok(""),
+    "git push -q -u origin main": ok(""),
+    [`git -C ${KB} remote get-url origin`]: ok(`${KB_REMOTE}\n`),
+    [`git -C ${KB} status --porcelain --branch`]: ok("## main...origin/main\n"),
+  };
+  const files: Record<string, string> = {
+    [WRAPPER]: `#!/bin/bash\nsudo -n ${PREFLIGHT} || exit 1\nexec ${CLAUDE} "$@"\n`,
+    [`${HOME}/.claude/settings.json`]: JSON.stringify({
+      apiKeyHelper: "/usr/bin/security find-generic-password -s anthropic-api-key -w",
+    }),
+    [`${HOME}/.zshrc`]: 'alias claude="/usr/local/bin/safe-claude"\n',
+  };
+  const stats: Record<string, FileInfo> = {
+    [WRAPPER]: { uid: 0, mode: 0o755, isDirectory: false },
+    [PREFLIGHT]: { uid: 0, mode: 0o700, isDirectory: false },
+    "/usr/bin/osascript": { uid: 0, mode: 0o755, isDirectory: false },
+    [`${HOME}/Library/Caches/ms-playwright`]: DIR,
+    [`${KB}/.git`]: DIR,
+    [KB]: DIR,
+  };
+  const links: Record<string, string> = {
+    [`${HOME}/.local/bin/mas`]: `${ROOT}/bin/mas`,
+    [`${ROOT}/bin/mas`]: `${ROOT}/bin/mas`,
+  };
+  const calls: string[] = [];
+  return {
+    execs,
+    calls,
+    files,
+    stats,
+    links,
+    async exec(cmd, args, opts = {}) {
+      const line = [cmd, ...args].join(" ");
+      calls.push(`${opts.cwd ?? ""}$ ${line}`);
+      return execs[line] ?? { code: 127, stdout: "", stderr: "" };
+    },
+    async stat(p) {
+      return stats[p] ?? null;
+    },
+    async readFile(p) {
+      return files[p] ?? null;
+    },
+    async realpath(p) {
+      return links[p] ?? null;
+    },
+    async exists(p) {
+      return p in stats || p in files || p in links;
+    },
+    async mkdir(p) {
+      for (let d = p; d !== "/" && !(d in stats); d = dirname(d)) stats[d] = DIR;
+    },
+    async writeFile(p, content) {
+      files[p] = content;
+    },
+    async symlink(target, p) {
+      links[p] = links[target] ?? target;
+    },
+    env: { PATH: `/opt/homebrew/bin:${HOME}/.local/bin:/usr/bin` },
+    home: HOME,
+    nodeVersion: "26.13.0",
+  };
+}
