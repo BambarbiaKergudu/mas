@@ -13,6 +13,8 @@ export interface TaskContext {
   feature: string;
   phase: Phase;
   agent: Agent;
+  /** Step of a phase with contributors: draft, contribute or merge. */
+  step?: string;
   roles: Role[];
   tracks: Track[];
   /** Project-relative paths. */
@@ -53,7 +55,7 @@ export function taskSection(t: TaskContext): string {
   const outputs = t.outputs.map((o) => `- \`${t.staging}/${o.file}\` (template: ${o.template})`);
   return `# Your task
 
-- Feature: \`${t.feature}\` · phase: **${t.phase}** · your role: **${t.agent}**
+- Feature: \`${t.feature}\` · phase: **${t.phase}**${t.step ? ` · step: **${t.step}**` : ""} · your role: **${t.agent}**
 - Roles taking part in this feature: ${t.roles.join(", ")}
 - Tracks: ${t.tracks.join(", ")}
 

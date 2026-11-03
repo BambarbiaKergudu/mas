@@ -34,7 +34,7 @@ Commands:
               --default  take defaults for everything not given
   continue [feature]
               Run the feature's phases from where it stopped (default: the feature
-              of the current feat/ branch). So far Intake and Clarify can run.
+              of the current feat/ branch). So far Intake, Clarify, Design and Planning can run.
   approve [feature]
               Approve what the feature waits for (e.g. requirements); it then goes on
   reject "what to change" [feature]

@@ -74,7 +74,7 @@ strict workflow — drawing on a knowledge base built from previous projects and
 ├── templates/                # HOW outputs look
 │   ├── brief.md  requirements.md  design.md  plan.md  handoff.md  acceptance.md
 │   ├── findings.md           # shared format for test-report / review / security-report
-│   ├── contrib/              # security.md (SECURITY_REQUIREMENTS-*), test-plan.md (TEST_CASES-*)
+│   ├── contrib/              # security.md (SECURITY_REQUIREMENTS-*), test-plan.md (TEST_CASES-*), notes.md
 │   ├── lessons.md
 │   └── kb-note.md
 ├── skills/                   # grill-me/, grill-with-docs/  (scoped to Clarify)
@@ -227,6 +227,21 @@ For phases with contributors (e.g. Planning):
 4. **Check** — the orchestrator verifies every contributed ID is addressed (in the plan, or marked
    by you as an accepted risk).
 
+**As built** (Planning):
+- The steps share **one staging folder**; contributors read the staged draft, and nothing moves into
+  the feature folder until the merge is accepted. The merge **resumes the draft's session**.
+- Contributors are `config.yaml`'s `contributors` that take part in the feature (participation rule):
+  Security → `contrib/security.md` (`SECURITY_REQUIREMENTS-n`), QA → `contrib/test-plan.md`
+  (`TEST_CASES-n`, each with `Verifies: REQUIREMENTS-…`), UX → `contrib/ux.md`, DevOps →
+  `contrib/devops.md` (notes on the draft, template `contrib/notes.md`). Without contributors, Planning
+  is a single run.
+- "Accepted risk" = a line `- <ID>: <reason>` under `## Not covered` in `plan.md`; you see it when you
+  approve the plan (`pause_after: [planning]`).
+- mas checks `plan.md` beyond its template: tasks `### TASKS-n · title` numbered without gaps, each with
+  `Track: <track> · Complexity: <level> — <reason>` and `Covers: <IDs>`; every `REQUIREMENTS` ID covered;
+  every contributed ID covered or under **Not covered**; no unknown IDs; exactly one ` ```yaml tracks `
+  block listing the feature's tracks; `## API contract` filled when both tracks run.
+
 ---
 
 ## 5. Feature documents and IDs
@@ -357,7 +372,7 @@ history:
 11. Decide next        advance / back to Implementation / pause for approval / stop
 ```
 
-**As built so far** (`mas continue`: Intake and Clarify):
+**As built so far** (`mas continue`: Intake, Clarify, Design, Planning):
 - Output validation takes the required sections from the template itself: every `## ` heading is
   required unless it ends in "(optional)"; a required section with no text (HTML comments don't count)
   is a format problem. A non-empty `## BLOCKER` section in any output is a BLOCKER.
