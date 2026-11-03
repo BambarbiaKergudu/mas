@@ -12,6 +12,12 @@ export const CONFIG_VERSION = 1;
 
 /** fable-5.1 is unused in config.yaml; it is meant for per-project overrides (CONCEPT.md sections 9.1, 9.4). */
 export const MODELS = ["opus-5.5", "sonnet-5.5", "fable-5.1"] as const;
+/** Claude model IDs for the names used in config.yaml. */
+export const MODEL_IDS = {
+  "opus-5.5": "claude-opus-5-5",
+  "sonnet-5.5": "claude-sonnet-5-5",
+  "fable-5.1": "claude-fable-5-1",
+} as const satisfies Record<(typeof MODELS)[number], string>;
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const ROLES = [
   "architect", "ux", "fe-dev", "be-dev", "qa", "reviewer", "security", "devops", "librarian",

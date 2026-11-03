@@ -128,7 +128,7 @@ Obsidian is only a viewer. mas works with Obsidian closed.
             ├── contrib/              # contributor files (security.md, test-plan.md, …)
             ├── handoffs/             # implementer handoffs per run
             ├── reports/              # test-report.md, review.md, security-report.md
-            ├── lessons/              # <role>.md — written at the end of each phase
+            ├── lessons/              # <role>-<phase>.md — written at the end of each phase
             ├── history/              # rejected versions: plan.v1.md, …
             ├── costs.log
             ├── runs/                 # per-run logs, prompts, results   (git-ignored)
@@ -242,7 +242,7 @@ For phases with contributors (e.g. Planning):
 | `contrib/test-plan.md` | Test plan | QA | `TEST_CASES-n` mapped to `REQUIREMENTS` IDs |
 | `reports/*.md` | What did the checks find? | QA / reviewer / security | findings in the shared format |
 | `acceptance.md` | Was everything delivered? | architect (+ QA columns) | checklist: requirement → plan tasks → files → status (→ test → result); **New dependencies** section |
-| `lessons/<role>.md` | What should future projects know? | every role that ran | lessons, or explicitly "Nothing notable" |
+| `lessons/<role>-<phase>.md` | What should future projects know? | every role that ran | lessons, or explicitly "Nothing notable" |
 
 **ID prefixes** — full words, uppercase, `_` between words; the number follows a hyphen
 (e.g. `SECURITY_AUDIT-003`). Rule: items **in documents** are named after what they are (plural);
@@ -357,6 +357,20 @@ history:
 11. Decide next        advance / back to Implementation / pause for approval / stop
 ```
 
+**As built so far** (`mas continue`, Intake only):
+- Output validation takes the required sections from the template itself: every `## ` heading is
+  required unless it ends in "(optional)"; a required section with no text (HTML comments don't count)
+  is a format problem. A non-empty `## BLOCKER` section in any output is a BLOCKER.
+- Document roles get only `Read, Grep, Glob, Write, Edit` (no Bash), `acceptEdits` with permission
+  prompts off, and only their MCP servers from `tools/mcp.json` (`--strict-mcp-config`). Servers not in
+  the registry are reported and left out.
+- The `git diff` check runs right after **every** run, whatever its outcome. The tree is clean before the
+  run and staging is git-ignored, so every change is the agent's: tracked files are restored and new
+  untracked files removed. mas writes nothing tracked during a phase; `state.yaml` and `costs.log` are
+  written and committed together (`mas(<feature>): …`) when a phase ends or the feature stops.
+- A crash gets **one** new session per phase, then the feature stops.
+- `status: running` is never written; a run in progress is shown by the lock file `runs/.lock` (pid).
+
 ### 7.4 Crash safety
 
 - **Documents:** agents write to `.staging/<phase>-<run>/`. Only validated, complete outputs are moved
@@ -437,7 +451,8 @@ To keep red CI rare, the project defines **one** `verify` command used by both t
 
 ### 7.10 Money
 
-- Every run's cost is logged in `costs.log` (phase, role, model, cost) and added to `spent_usd`.
+- Every run's cost is logged in `costs.log` (tab-separated: time, phase, run, role, model, USD) and added to `spent_usd`.
+- Each run gets `--max-budget-usd` = what is left of the feature budget, so a single run can't overshoot it.
 - Per-feature budget (`budget_usd`; default in config, override at `mas new`): **warning at 80%,
   pause at 100%**.
 - `mas status` / `mas costs` show spending.
@@ -612,7 +627,7 @@ may not share a folder), `github.repo` (`owner/name`). Optional overrides of `co
 ```
 ~/Development/mas-knowledge ──kb_search──► architect ──► brief.md / plan.md ──► all other roles
         ▲
-        └── librarian ◄── lessons/<role>.md ◄── every role that ran
+        └── librarian ◄── lessons/<role>-<phase>.md ◄── every role that ran
 ```
 
 ### 10.2 Notes
@@ -894,7 +909,7 @@ exit 0
 - Read the inputs listed in your task. They are your source of truth (requirements → plan → code).
 - Write outputs only to the staging path you are given, following the template exactly.
   Missing required sections = failed run.
-- Always write `lessons/<role>.md`. If there is nothing worth recording, write "Nothing notable."
+- Always write your lessons file (its path is in your task). If there is nothing worth recording, write "Nothing notable."
 
 ## Scope
 - Build what the requirements and plan say: no more, no less.

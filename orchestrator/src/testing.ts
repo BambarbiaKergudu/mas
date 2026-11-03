@@ -1,8 +1,8 @@
 // Test helper: an in-memory machine. Not used by the CLI itself.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseConfig } from "./config.js";
-import type { ExecResult, FileInfo, Sys } from "./sys.js";
+import type { ExecResult, FileInfo, SpawnOptions, Sys } from "./sys.js";
 
 export const HOME = "/Users/me";
 export const ROOT = "/Users/me/Development/mas";
@@ -16,6 +16,22 @@ export const PREFLIGHT = CONFIG.claude.preflight;
 export const KB = CONFIG.knowledgeBase.path;
 export const KB_REMOTE = CONFIG.knowledgeBase.remote;
 
+/** Instruction files from the repo (AGENTS.md, roles/, phases/, templates/, tools/mcp.json), keyed by ROOT path. */
+export function masFiles(): Record<string, string> {
+  const repo = new URL("../../", import.meta.url);
+  const out: Record<string, string> = {};
+  const add = (rel: string) => (out[`${ROOT}/${rel}`] = readFileSync(new URL(rel, repo), "utf8"));
+  add("AGENTS.md");
+  add("tools/mcp.json");
+  for (const dir of ["roles", "phases", "templates"]) {
+    for (const f of readdirSync(new URL(`${dir}/`, repo))) if (f.endsWith(".md") && f !== "README.md") add(`${dir}/${f}`);
+  }
+  return out;
+}
+
+/** A stream-json line. */
+export const event = (e: Record<string, unknown>) => JSON.stringify(e);
+
 export interface FakeMachine extends Sys {
   /** Responses keyed by the full command line, e.g. "git --version". */
   execs: Record<string, ExecResult>;
@@ -25,6 +41,13 @@ export interface FakeMachine extends Sys {
   stats: Record<string, FileInfo>;
   /** path → target, for realpath and symlinks. */
   links: Record<string, string>;
+  /** Answers before `execs`, for responses that change over time; undefined = fall through. */
+  onExec?: (line: string, cwd?: string) => ExecResult | undefined;
+  /** Plays a spawned command (e.g. a Claude run); returns its exit code. Default: not found. */
+  onSpawn: (cmd: string, args: string[], opts: SpawnOptions) => Promise<number>;
+  spawned: { cmd: string; args: string[]; cwd?: string }[];
+  /** Process ids reported as running. */
+  running: Set<number>;
 }
 
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -82,7 +105,8 @@ export function healthyMachine(): FakeMachine {
     [`${ROOT}/bin/mas`]: `${ROOT}/bin/mas`,
   };
   const calls: string[] = [];
-  return {
+  let uuids = 0;
+  const m: FakeMachine = {
     execs,
     calls,
     files,
@@ -91,7 +115,7 @@ export function healthyMachine(): FakeMachine {
     async exec(cmd, args, opts = {}) {
       const line = [cmd, ...args].join(" ");
       calls.push(`${opts.cwd ?? ""}$ ${line}`);
-      return execs[line] ?? { code: 127, stdout: "", stderr: "" };
+      return m.onExec?.(line, opts.cwd) ?? execs[line] ?? { code: 127, stdout: "", stderr: "" };
     },
     async stat(p) {
       return stats[p] ?? null;
@@ -118,6 +142,24 @@ export function healthyMachine(): FakeMachine {
     async writeFile(p, content) {
       files[p] = content;
     },
+    async appendFile(p, content) {
+      files[p] = (files[p] ?? "") + content;
+    },
+    async rename(from, to) {
+      if (!(from in files)) throw new Error(`ENOENT: ${from}`);
+      files[to] = files[from] as string;
+      delete files[from];
+    },
+    onSpawn: async () => 127,
+    spawned: [],
+    async spawn(cmd, args, opts) {
+      m.spawned.push({ cmd, args, cwd: opts.cwd });
+      return m.onSpawn(cmd, args, opts);
+    },
+    uuid: () => `00000000-0000-4000-8000-${String(++uuids).padStart(12, "0")}`,
+    running: new Set<number>(),
+    isRunning: (pid) => m.running.has(pid),
+    pid: 4242,
     async symlink(target, p) {
       links[p] = links[target] ?? target;
     },
@@ -132,4 +174,5 @@ export function healthyMachine(): FakeMachine {
     cwd: HOME,
     nodeVersion: "26.13.0",
   };
+  return m;
 }
