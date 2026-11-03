@@ -44,7 +44,7 @@ write_paths:
 
 phases:
   intake:         { owner: architect, mandatory: true }
-  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
+  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always, model: opus-5.5, effort: high }
   design:         { owner: ux }
   planning:       { owner: architect, mandatory: true, contributors: [security, qa, ux, devops] }
   implementation: { owner: [fe-dev, be-dev], mandatory: true, parallel: true }
@@ -61,6 +61,13 @@ complexity:
   standard: { model: sonnet-5.5, effort: medium }
   complex:  { model: sonnet-5.5, effort: high }
   critical: { model: opus-5.5,   effort: high }
+
+# USD per 1M tokens (section 9.1). Only for estimating interactive sessions, which report no cost;
+# headless runs report their exact cost.
+prices:
+  opus-5.5:   { input: 4,  output: 20 }
+  sonnet-5.5: { input: 2,  output: 10 }
+  fable-5.1:  { input: 10, output: 50 }
 
 limits:
   major_retries: 3

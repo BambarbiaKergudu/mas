@@ -1,0 +1,7 @@
+{
+  "name": "mas",
+  "version": "1.0.0",
+  "description": "Skills for the mas Clarify session: grill-me, grill-with-docs (loaded only for that session).",
+  "license": "MIT",
+  "skills": "./"
+}

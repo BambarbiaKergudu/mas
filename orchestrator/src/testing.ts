@@ -46,6 +46,9 @@ export interface FakeMachine extends Sys {
   /** Plays a spawned command (e.g. a Claude run); returns its exit code. Default: not found. */
   onSpawn: (cmd: string, args: string[], opts: SpawnOptions) => Promise<number>;
   spawned: { cmd: string; args: string[]; cwd?: string }[];
+  /** Plays an interactive command (e.g. the Clarify session); returns its exit code. Default: not found. */
+  onInteractive: (cmd: string, args: string[]) => Promise<number>;
+  interactive: { cmd: string; args: string[]; cwd?: string }[];
   /** Process ids reported as running. */
   running: Set<number>;
 }
@@ -151,6 +154,12 @@ export function healthyMachine(): FakeMachine {
       delete files[from];
     },
     onSpawn: async () => 127,
+    onInteractive: async () => 127,
+    interactive: [],
+    async runInteractive(cmd, args, opts) {
+      m.interactive.push({ cmd, args, cwd: opts.cwd });
+      return m.onInteractive(cmd, args);
+    },
     spawned: [],
     async spawn(cmd, args, opts) {
       m.spawned.push({ cmd, args, cwd: opts.cwd });

@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { continueFeature } from "./continue.js";
+import { approve, reject, status } from "./approve.js";
+import { continueFeature, parseStatusZ } from "./continue.js";
+import type { Ask } from "./prompt.js";
+import { estimateSessionCost, messageCost, sessionArgs } from "./session.js";
 import { parseState, renderState, type State } from "./state.js";
 import type { SpawnOptions } from "./sys.js";
-import { CONFIG, ROOT, event, healthyMachine, masFiles, type FakeMachine } from "./testing.js";
+import { CONFIG, HOME, ROOT, WRAPPER, event, healthyMachine, masFiles, type FakeMachine } from "./testing.js";
 
 const P = "/Users/me/Code/shop";
 const F = "0001-reset";
@@ -63,12 +66,12 @@ function feature(turns: Turn[], state: Partial<State> = {}) {
     [`git -C ${P} rev-parse --show-toplevel`]: ok(`${P}\n`),
     [`git -C ${P} branch --show-current`]: ok(`feat/${F}\n`),
     [`git -C ${ROOT} describe --always --dirty --abbrev=7`]: ok("38ec5ff\n"),
-    [`git -C ${P} add -- ${REL}`]: ok(),
-    [`git -C ${P} diff --cached --quiet -- ${REL}`]: { code: 1, stdout: "", stderr: "" },
-    [`git -C ${P} clean -fdq -- :/`]: ok(),
   });
   m.onExec = (line) => {
     if (line === `git -C ${P} status --porcelain`) return ok(m.dirty);
+    if (line === `git -C ${P} status --porcelain=v1 -z -uall`) return ok(m.dirty ? `${m.dirty.split("\n").join("\0")}\0` : "");
+    if (line.startsWith(`git -C ${P} add -A -- `)) return ok();
+    if (line.startsWith(`git -C ${P} diff --cached --quiet -- `)) return { code: 1, stdout: "", stderr: "" };
     if (line.startsWith(`git -C ${P} restore `)) return (m.dirty = ""), ok();
     if (line.startsWith(`git -C ${P} commit -q -m `)) return m.commits.push(line.split(" -m ")[1]?.split(" -- ")[0] ?? ""), ok();
     return undefined;
@@ -93,17 +96,17 @@ function feature(turns: Turn[], state: Partial<State> = {}) {
   return m;
 }
 
-async function run(m: FakeMachine, featureArg?: string) {
+async function run(m: FakeMachine, featureArg?: string, ask?: Ask) {
   const out: string[] = [];
   const err: string[] = [];
-  const code = await continueFeature({ sys: m, masRoot: ROOT, config: CONFIG }, { out: (l) => out.push(l), err: (l) => err.push(l) }, { feature: featureArg });
+  const code = await continueFeature({ sys: m, masRoot: ROOT, config: CONFIG }, { out: (l) => out.push(l), err: (l) => err.push(l) }, ask, { feature: featureArg });
   return { code, stdout: out.join("\n"), stderr: err.join("\n"), state: parseState(m.files[`${DIR}/state.yaml`] ?? "") };
 }
 
 test("Intake runs, its outputs move into the feature folder, and the feature stops at Clarify", async () => {
   const m = feature([{ files: GOOD }]);
   const r = await run(m);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.code, 1, "Clarify needs a terminal, which this test has not");
   assert.equal(m.files[`${DIR}/brief.md`], BRIEF);
   assert.equal(m.files[`${DIR}/lessons/architect-intake.md`], LESSONS);
   assert.equal(m.files[`${STAGING}/brief.md`], undefined, "staging is cleaned up");
@@ -113,7 +116,7 @@ test("Intake runs, its outputs move into the feature folder, and the feature sto
   assert.deepEqual(r.state.history, [{ phase: "intake", run: "intake-r1", result: "done", at: "2026-11-02T09:30Z" }]);
   assert.equal(m.files[`${DIR}/costs.log`], "2026-11-02T09:30Z\tintake\tintake-r1\tarchitect\topus-5.5\t0.4000\n");
   assert.equal(m.commits[0], `mas(${F}): intake done`);
-  assert.match(r.stdout, /clarify can't run yet/);
+  assert.match(r.stdout, /clarify is an interactive session and needs a terminal/);
   assert.match(r.stdout, /MCP servers not set up yet \(tools\/mcp\.json\): kb-search, docs/);
   assert.equal(m.files[`${DIR}/runs/.lock`], undefined, "lock released");
   assert.match(m.files[`${DIR}/runs/intake-r1/prompt.md`] ?? "", /# Role: architect[\s\S]*# Phase: Intake/);
@@ -126,7 +129,7 @@ test("Intake runs, its outputs move into the feature folder, and the feature sto
 test("invalid output: the same session is resumed with the problems, then accepted", async () => {
   const m = feature([{ files: { ...GOOD, "brief.md": BRIEF.replace("## Open questions\n1. Link lifetime?\n", "") } }, { files: GOOD }]);
   const r = await run(m);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.state.current, "clarify", r.stderr);
   const second = m.spawned[1]?.args ?? [];
   assert.equal(second[second.indexOf("--resume") + 1], "00000000-0000-4000-8000-000000000001");
   assert.match(second[second.indexOf("-p") + 1] ?? "", /brief\.md: missing section "## Open questions"/);
@@ -148,12 +151,13 @@ test("invalid output after the format-fix limit stops the feature", async () => 
 
 test("changes outside staging are reverted and the agent is told", async () => {
   const m = feature([{ files: GOOD, dirty: " M server/auth.ts\n?? notes.md" }, {}]);
+  m.files[`${P}/notes.md`] = "agent notes";
   const r = await run(m);
-  assert.equal(r.code, 0, r.stderr);
-  assert.ok(m.calls.includes(`$ git -C ${P} restore --source=HEAD --staged --worktree -- :/`));
-  assert.ok(m.calls.includes(`$ git -C ${P} clean -fdq -- :/`));
+  assert.equal(r.state.current, "clarify", r.stderr);
+  assert.ok(m.calls.includes(`$ git -C ${P} restore --source=HEAD --staged --worktree -- server/auth.ts`));
+  assert.equal(m.files[`${P}/notes.md`], undefined, "the agent's new file is removed");
   const second = m.spawned[1]?.args ?? [];
-  assert.match(second[second.indexOf("-p") + 1] ?? "", /outside your staging folder; they were reverted:\n {2} M server\/auth\.ts\n {2}\?\? notes\.md/);
+  assert.match(second[second.indexOf("-p") + 1] ?? "", /files you may not change; they were reverted:\n {2} M server\/auth\.ts\n {2}\?\? notes\.md/);
 });
 
 test("a blocked launch pauses without retrying and keeps the wrapper's message", async () => {
@@ -169,7 +173,7 @@ test("a blocked launch pauses without retrying and keeps the wrapper's message",
 test("a crash gets one new session; a second crash stops", async () => {
   let m = feature([{ result: null }, { files: GOOD }]);
   let r = await run(m);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.state.current, "clarify", r.stderr);
   const second = m.spawned[1]?.args ?? [];
   assert.equal(second[second.indexOf("--session-id") + 1], "00000000-0000-4000-8000-000000000002");
 
@@ -222,7 +226,7 @@ test("another running mas holds the lock; a stale lock is taken over", async () 
   m = feature([{ files: GOOD }]);
   m.files[`${DIR}/runs/.lock`] = "999\n";
   r = await run(m);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.state.current, "clarify", r.stderr);
 });
 
 test("picks the feature from the branch, or switches to the named one when the tree is clean", async () => {
@@ -234,7 +238,7 @@ test("picks the feature from the branch, or switches to the named one when the t
   m.execs[`git -C ${P} branch --show-current`] = ok("main\n");
   m.execs[`git -C ${P} switch -q feat/${F}`] = ok();
   const r = await run(m, F);
-  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.state.current, "clarify", r.stderr);
   assert.match(r.stdout, /Switched to feat\/0001-reset/);
 
   m = feature([]);
@@ -253,6 +257,220 @@ test("a dirty tree before a phase stops without running", async () => {
 });
 
 test("waiting features and done features are not run", async () => {
-  assert.match((await run(feature([], { status: "waiting_approval" }))).stderr, /waiting for you/);
+  assert.match((await run(feature([], { status: "waiting_approval" }))).stderr, /waiting for your approval of intake: mas approve/);
   assert.match((await run(feature([], { status: "done" }))).stdout, /is done/);
+});
+
+// ---- Clarify (interactive), approvals ------------------------------------------------------
+
+const REQUIREMENTS = `# Requirements: reset
+
+## Goal
+Users who forgot their password get back in.
+
+## Requirements
+### REQUIREMENTS-1 · Reset link
+A reset link is emailed.
+Acceptance criteria:
+- the link works once
+
+## Out of scope
+SMS.
+
+## Constraints
+None.
+
+## Non-functional needs
+None beyond the project's defaults.
+
+## Decisions
+Link valid 30 minutes.
+`;
+const CLARIFY_STAGING = `${DIR}/.staging/clarify-r1`;
+const USAGE = { input_tokens: 10, output_tokens: 1000, cache_read_input_tokens: 100_000, cache_creation: { ephemeral_5m_input_tokens: 20_000, ephemeral_1h_input_tokens: 0 } };
+/** opus-5.5 at $4 / $20: (10 + 20000×1.25 + 100000×0.1) × 4 + 1000 × 20, per 1M. */
+const USAGE_USD = ((10 + 25_000 + 10_000) * 4 + 1000 * 20) / 1_000_000;
+
+interface Session {
+  files?: Record<string, string>;
+  dirty?: string;
+  /** Write a transcript (false = Claude never started). */
+  transcript?: boolean;
+}
+
+/** A feature waiting at Clarify, with scripted interactive sessions. */
+function atClarify(sessions: Session[], state: Partial<State> = {}) {
+  const m = feature([], { current: "clarify", history: [{ phase: "intake", run: "intake-r1", result: "done", at: "2026-11-02T09:30Z" }], ...state });
+  m.files[`${DIR}/brief.md`] = BRIEF;
+  const queue = [...sessions];
+  m.onInteractive = async (_cmd, args) => {
+    const t = queue.shift();
+    assert.ok(t, "more sessions than expected");
+    const id = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1] as string;
+    const staging = [...new Set(Object.keys(m.stats).filter((k) => k.includes("/.staging/clarify-r")).map((k) => k.replace(/\/lessons$/, "")))][0] ?? CLARIFY_STAGING;
+    for (const [rel, text] of Object.entries(t.files ?? {})) m.files[`${staging}/${rel}`] = text;
+    if (t.dirty) m.dirty = t.dirty;
+    if (t.transcript !== false) {
+      const line = event({ type: "assistant", message: { id: `msg-${id}`, model: "claude-opus-5-5", usage: USAGE } });
+      m.files[`${HOME}/.claude/projects/-Users-me-Code-shop/${id}.jsonl`] = `${line}\n${line}\n`; // streamed twice, counted once
+    }
+    return 0;
+  };
+  return m;
+}
+
+const CLARIFY_GOOD = { "requirements.md": REQUIREMENTS, "lessons/clarify.md": LESSONS };
+const yes: Ask = async () => "";
+
+async function cmd(m: FakeMachine, fn: "approve" | "reject" | "status", comment?: string) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const ctx = { sys: m, masRoot: ROOT, config: CONFIG };
+  const sink = { out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
+  const code = fn === "approve" ? await approve(ctx, sink, yes) : fn === "reject" ? await reject(ctx, sink, yes, { comment: comment ?? "" }) : await status(ctx, sink);
+  return { code, stdout: out.join("\n"), stderr: err.join("\n"), state: parseState(m.files[`${DIR}/state.yaml`] ?? "") };
+}
+
+test("Clarify opens an interactive session with the skills, then waits for approval", async () => {
+  const m = atClarify([{ files: CLARIFY_GOOD }]);
+  const r = await run(m, undefined, yes);
+  assert.equal(r.code, 0, r.stderr);
+  const s = m.interactive[0];
+  assert.equal(s?.cmd, WRAPPER);
+  assert.equal(s?.cwd, P);
+  const args = s?.args ?? [];
+  assert.equal(args[args.indexOf("--model") + 1], "claude-opus-5-5");
+  assert.equal(args[args.indexOf("--plugin-dir") + 1], `${ROOT}/skills`);
+  assert.equal(args[args.indexOf("--tools") + 1], "Read,Grep,Glob,Write,Edit,Skill,Agent");
+  assert.ok(!args.includes("-p"), "a real interactive session");
+  assert.match(args[args.indexOf("--append-system-prompt") + 1] ?? "", /# Role: Clarify session[\s\S]*# Phase: Clarify[\s\S]*request\.md`\n- `\.agents\/features\/0001-reset\/brief\.md`/);
+  assert.match(args.at(-1) ?? "", /^Let's start clarify for 0001-reset/);
+  assert.equal(r.state.status, "waiting_approval");
+  assert.equal(r.state.current, "clarify");
+  assert.equal(m.files[`${DIR}/requirements.md`], REQUIREMENTS);
+  assert.equal(r.state.spent_usd, Math.round(USAGE_USD * 10_000) / 10_000);
+  assert.match(m.files[`${DIR}/costs.log`] ?? "", /\tclarify\tclarify-r1\tclarify\topus-5\.5\t0\.\d{4}\testimated\n$/);
+  assert.match(r.stdout, /ready for your approval: \.agents\/features\/0001-reset\/requirements\.md/);
+  assert.ok(m.calls.some((c) => c.includes("osascript")), "you are notified");
+});
+
+test("Clarify may update the glossary and ADRs; they are committed with the phase", async () => {
+  // The disallowed src/app.ts edit is reverted and the session resumed to tell the agent.
+  const m = atClarify([{ files: CLARIFY_GOOD, dirty: "?? GLOSSARY.md\n?? docs/adr/0001-reset-tokens.md\n M src/app.ts" }, {}]);
+  const r = await run(m, undefined, yes);
+  assert.equal(r.code, 0, r.stderr);
+  assert.match(m.interactive[1]?.args.at(-1) ?? "", /reverted:\n {2} M src\/app\.ts$/m);
+  assert.doesNotMatch(m.interactive[1]?.args.at(-1) ?? "", /GLOSSARY/);
+  assert.ok(m.calls.includes(`$ git -C ${P} restore --source=HEAD --staged --worktree -- src/app.ts`));
+  assert.ok(m.calls.some((c) => c === `$ git -C ${P} add -A -- ${REL} GLOSSARY.md docs/adr/0001-reset-tokens.md`));
+});
+
+test("incomplete Clarify output: resume the session on yes, stop on no", async () => {
+  let m = atClarify([{ files: { "requirements.md": "# nope" } }, { files: CLARIFY_GOOD }]);
+  let r = await run(m, undefined, yes);
+  assert.equal(r.state.status, "waiting_approval", r.stderr);
+  const second = m.interactive[1]?.args ?? [];
+  assert.equal(second[second.indexOf("--resume") + 1], m.interactive[0]?.args[m.interactive[0].args.indexOf("--session-id") + 1]);
+  assert.match(second.at(-1) ?? "", /requirements\.md: missing section "## Goal"/);
+
+  m = atClarify([{ files: { "requirements.md": "# nope" } }]);
+  r = await run(m, undefined, async () => "n");
+  assert.equal(r.code, 0);
+  assert.equal(r.state.status, "stopped");
+  assert.equal(r.state.history.at(-1)?.result, "unfinished");
+});
+
+test("a Clarify session that never started is a blocked launch", async () => {
+  const m = atClarify([{ transcript: false }]);
+  const r = await run(m, undefined, yes);
+  assert.equal(r.code, 1);
+  assert.equal(r.state.status, "paused");
+  assert.match(r.stdout, /session didn't start/);
+});
+
+test("approve moves on and the workflow continues by itself", async () => {
+  const m = atClarify([], { status: "waiting_approval" });
+  m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
+  const r = await cmd(m, "approve");
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.state.current, "planning");
+  assert.equal(r.state.history.at(-1)?.result, "approved");
+  assert.ok(m.commits.includes(`mas(${F}): clarify approved`));
+  assert.match(r.stdout, /planning can't run yet/);
+});
+
+test("reject keeps the old version, records your comment and runs Clarify again with both", async () => {
+  const m = atClarify([{ files: CLARIFY_GOOD }], { status: "waiting_approval" });
+  m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
+  const r = await cmd(m, "reject", "add a 30-min link expiry");
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(m.files[`${DIR}/history/requirements.v1.md`], REQUIREMENTS);
+  assert.match(m.files[`${DIR}/reports/user-rejections.md`] ?? "", /## USER_REJECTION-001 · major · open\nPhase: clarify · rejected version: history\/requirements\.v1\.md\n\nadd a 30-min link expiry\n$/);
+  assert.equal(r.state.rejections.requirements, 1);
+  assert.ok(m.commits.includes(`mas(${F}): clarify rejected (USER_REJECTION-001)`));
+  const system = m.interactive[0]?.args[m.interactive[0].args.indexOf("--append-system-prompt") + 1] ?? "";
+  assert.match(system, /history\/requirements\.v1\.md/);
+  assert.match(system, /reports\/user-rejections\.md/);
+  assert.equal(r.state.status, "waiting_approval");
+
+  const approved = await cmd(m, "approve");
+  assert.match(m.files[`${DIR}/reports/user-rejections.md`] ?? "", /USER_REJECTION-001 · major · verified/);
+  assert.equal(approved.state.current, "planning");
+});
+
+test("reject needs a comment, a waiting feature and stays within the limit", async () => {
+  let m = atClarify([], { status: "waiting_approval" });
+  assert.match((await cmd(m, "reject", " ")).stderr, /say what to change/);
+  m = atClarify([], { status: "stopped" });
+  assert.match((await cmd(m, "reject", "x")).stderr, /not waiting for an approval/);
+  m = atClarify([], { status: "waiting_approval", rejections: { requirements: 3, design_plan: 0, acceptance: 0 } });
+  assert.match((await cmd(m, "reject", "x")).stderr, /already rejected 3 times \(limit 3\)/);
+});
+
+test("pause_after phases wait for approval too", async () => {
+  const m = feature([{ files: GOOD }]);
+  m.files[`${P}/.agents/project.yaml`] += "pause_after: [intake]\n";
+  const r = await run(m);
+  assert.equal(r.state.status, "waiting_approval");
+  assert.equal(r.state.current, "intake");
+});
+
+test("status shows phases, spending and the next step", async () => {
+  const m = atClarify([], { status: "waiting_approval", spent_usd: 1.5 });
+  const r = await cmd(m, "status");
+  assert.equal(r.code, 0);
+  assert.match(r.stdout, /^0001-reset · feat\/0001-reset · waiting approval\nbudget: \$1\.50 of \$5/);
+  assert.match(r.stdout, /✓ intake\n {2}▶ clarify {2}← waiting approval\n {2}– design\n {2}· planning/);
+  assert.match(r.stdout, /Next: mas approve, or mas reject/);
+});
+
+test("session args: real session, skills plugin, resume", () => {
+  const base = { model: "opus-5.5", effort: "high", system: "S", message: "M", sessionId: "id", resume: false, pluginDir: "/mas/skills", name: "n" } as const;
+  const a = sessionArgs(CONFIG, base);
+  assert.equal(a.at(-1), "M");
+  assert.equal(a[a.indexOf("--session-id") + 1], "id");
+  assert.ok(!a.includes("-p") && !a.includes("--output-format"));
+  const b = sessionArgs(CONFIG, { ...base, resume: true });
+  assert.equal(b[b.indexOf("--resume") + 1], "id");
+});
+
+test("cost estimate: cache multipliers, sub-agent transcripts, unknown models", async () => {
+  assert.equal(messageCost(USAGE, CONFIG.prices["opus-5.5"]), USAGE_USD);
+  const m = healthyMachine();
+  const dir = `${HOME}/.claude/projects/-p`;
+  const msg = (id: string, model: string) => event({ type: "assistant", message: { id, model, usage: { input_tokens: 1_000_000, output_tokens: 0 } } });
+  m.files[`${dir}/s1.jsonl`] = `${msg("a", "claude-opus-5-5")}\n${msg("a", "claude-opus-5-5")}\n{"type":"assistant","partial`;
+  m.files[`${dir}/s1/subagents/agent-1.jsonl`] = `${msg("b", "claude-sonnet-5-5")}\n${msg("c", "claude-haiku-5-5")}\n`;
+  const e = await estimateSessionCost(m, CONFIG, "s1", "opus-5.5");
+  assert.deepEqual(e, { usd: 4 + 2 + 4, found: true, unpriced: ["claude-haiku-5-5"] });
+  assert.equal((await estimateSessionCost(m, CONFIG, "nope", "opus-5.5")).found, false);
+});
+
+test("git status -z parsing: renames, untracked, staged new files", () => {
+  assert.deepEqual(parseStatusZ(" M a.ts\0?? b c.md\0R  new.ts\0old.ts\0A  added.ts\0"), [
+    { status: " M", path: "a.ts", untracked: false },
+    { status: "??", path: "b c.md", untracked: true },
+    { status: "R ", path: "new.ts", untracked: false, from: "old.ts" },
+    { status: "A ", path: "added.ts", untracked: true },
+  ]);
 });

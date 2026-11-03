@@ -357,7 +357,7 @@ history:
 11. Decide next        advance / back to Implementation / pause for approval / stop
 ```
 
-**As built so far** (`mas continue`, Intake only):
+**As built so far** (`mas continue`: Intake and Clarify):
 - Output validation takes the required sections from the template itself: every `## ` heading is
   required unless it ends in "(optional)"; a required section with no text (HTML comments don't count)
   is a format problem. A non-empty `## BLOCKER` section in any output is a BLOCKER.
@@ -370,6 +370,17 @@ history:
   written and committed together (`mas(<feature>): …`) when a phase ends or the feature stops.
 - A crash gets **one** new session per phase, then the feature stops.
 - `status: running` is never written; a run in progress is shown by the lock file `runs/.lock` (pid).
+- **Clarify** is a real interactive Claude Code session in your terminal, started through the wrapper
+  with the Clarify session's model (`phases.clarify.model/effort`), `Read, Grep, Glob, Write, Edit, Skill,
+  Agent`, and the mas skills (`--plugin-dir ~/Development/mas/skills`). Rules, role, phase, task and
+  templates go into the system prompt; the first message just starts the session. Besides its staging
+  folder it may change only `GLOSSARY.md`, `GLOSSARY-MAP.md` and `docs/adr/**` (from
+  `/mas:grill-with-docs`); those are committed with the phase. Incomplete output → mas asks whether to
+  resume the same session.
+- **Interactive sessions report no cost**: it is estimated from the session transcript
+  (`~/.claude/projects/…/<session>.jsonl`, sub-agent transcripts included) × `prices` in `config.yaml`,
+  with cache writes at 1.25× (5 min) / 2× (1 h) and cache reads at 0.1× input. Checked against a headless
+  run's exact cost: about 6% high. The budget is checked before the session, not during it.
 
 ### 7.4 Crash safety
 
@@ -399,7 +410,13 @@ keeps its full context (cheaper and more accurate than a fresh run).
 ### 7.6 Approvals and rejections
 
 - **Always** waits for you: `requirements.md` (after Clarify) and Acceptance.
-- **Optional checkpoints:** `pause_after: [design, planning, …]` per project.
+- **Optional checkpoints:** `pause_after: [design, planning, …]` per project; they wait for
+  `mas approve` / `mas reject` like the required approvals.
+- As built: rejection comments are appended to `reports/user-rejections.md`
+  (`## USER_REJECTION-NNN · major · open`); the phase's next run gets them and the last rejected version
+  as inputs, and `mas approve` marks them `verified`. `mas reject` works for Clarify, Design, Planning and
+  Acceptance (counters `requirements`, `design_plan`, `acceptance`); at the limit it refuses (asking
+  continue / restart / cancel is not built yet). `mas status` shows phases, status, spending and the next step.
 - A macOS notification is sent whenever mas waits for you.
 - `mas reject "comment"` sends the phase back; your comment becomes a `USER_REJECTION-NNN` finding.
   At Acceptance: `mas reject --to implementation|planning|clarify "…"`.
@@ -451,7 +468,7 @@ To keep red CI rare, the project defines **one** `verify` command used by both t
 
 ### 7.10 Money
 
-- Every run's cost is logged in `costs.log` (tab-separated: time, phase, run, role, model, USD) and added to `spent_usd`.
+- Every run's cost is logged in `costs.log` (tab-separated: time, phase, run, agent, model, USD, plus `estimated` for interactive sessions) and added to `spent_usd`.
 - Each run gets `--max-budget-usd` = what is left of the feature budget, so a single run can't overshoot it.
 - Per-feature budget (`budget_usd`; default in config, override at `mas new`): **warning at 80%,
   pause at 100%**.
@@ -555,7 +572,7 @@ write_paths:
 
 phases:
   intake:         { owner: architect, mandatory: true }
-  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always }
+  clarify:        { owner: user, mandatory: true, interactive: true, skills: [grill-me, grill-with-docs], approval: always, model: opus-5.5, effort: high }
   design:         { owner: ux }
   planning:       { owner: architect, mandatory: true, contributors: [security, qa, ux, devops] }
   implementation: { owner: [fe-dev, be-dev], mandatory: true, parallel: true }
@@ -572,6 +589,11 @@ complexity:
   standard: { model: sonnet-5.5, effort: medium }
   complex:  { model: sonnet-5.5, effort: high }
   critical: { model: opus-5.5,   effort: high }
+
+prices:                                          # USD per 1M tokens; estimates interactive sessions only
+  opus-5.5:   { input: 4,  output: 20 }
+  sonnet-5.5: { input: 2,  output: 10 }
+  fable-5.1:  { input: 10, output: 50 }
 
 limits:
   major_retries: 3
@@ -692,7 +714,10 @@ Specific MCP servers (browser, docs lookup, database) are chosen at build time �
 socket on new dependencies, `gh` for Publish.
 
 **Skills** live in `~/Development/mas/skills/` and are scoped in config: `/grill-me` and `/grill-with-docs` are
-available only in the Clarify session.
+available only in the Clarify session. The folder is a Claude Code plugin named `mas`, loaded for that
+session only with `--plugin-dir`, so the skills are `/mas:grill-me` and `/mas:grill-with-docs`. They are
+copied from [mattpocock/skills](https://github.com/mattpocock/skills) (MIT); `skills/README.md` records
+the source commit and the local changes.
 
 **Out of scope:** production monitoring (live attacks, intrusion detection).
 
@@ -985,7 +1010,7 @@ $ mas costs                           total $6.40 …
 |---|---|
 | Claude Code headless flags: model, effort, JSON / stream output, cost field, session ID, resume | runner, cost tracking, session resume |
 | Per-run settings: `apiKeyHelper`, MCP config (only role's servers), hooks | security, least privilege |
-| How to scope skills to one session (Clarify only) | skills scoping |
+| ~~How to scope skills to one session (Clarify only)~~ — `--plugin-dir` (section 11) | skills scoping |
 | How refusals appear in headless output | refusal handling |
 | herdr: pane close, pane titles, socket API | pane lifecycle |
 | Socket CLI: account / token requirements | dependency check |

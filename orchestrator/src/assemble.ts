@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { Phase, Role } from "./config.js";
-import type { OutputSpec } from "./phases.js";
+import type { Agent, OutputSpec } from "./phases.js";
 import type { Track } from "./project.js";
 import type { Sys } from "./sys.js";
 
@@ -12,7 +12,7 @@ import type { Sys } from "./sys.js";
 export interface TaskContext {
   feature: string;
   phase: Phase;
-  role: Role;
+  agent: Agent;
   roles: Role[];
   tracks: Track[];
   /** Project-relative paths. */
@@ -35,7 +35,7 @@ export async function assemblePrompt(sys: Sys, masRoot: string, task: TaskContex
     if (text === null) throw new MissingInstructions(`${join(masRoot, rel)} is missing`);
     return text.trim();
   };
-  const system = [await read("AGENTS.md"), await read(`roles/${task.role}.md`)].join("\n\n---\n\n");
+  const system = [await read("AGENTS.md"), await read(`roles/${task.agent}.md`)].join("\n\n---\n\n");
 
   const templates: string[] = [];
   for (const t of [...new Set(task.outputs.map((o) => o.template))]) {
@@ -53,7 +53,7 @@ export function taskSection(t: TaskContext): string {
   const outputs = t.outputs.map((o) => `- \`${t.staging}/${o.file}\` (template: ${o.template})`);
   return `# Your task
 
-- Feature: \`${t.feature}\` · phase: **${t.phase}** · your role: **${t.role}**
+- Feature: \`${t.feature}\` · phase: **${t.phase}** · your role: **${t.agent}**
 - Roles taking part in this feature: ${t.roles.join(", ")}
 - Tracks: ${t.tracks.join(", ")}
 

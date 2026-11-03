@@ -7,6 +7,7 @@ import { ConfigError, loadConfig, type Config } from "./config.js";
 import { formatResults, runChecks } from "./doctor.js";
 import { init } from "./init.js";
 import type { Ask } from "./prompt.js";
+import { approve, reject, status } from "./approve.js";
 import { continueFeature } from "./continue.js";
 import { install, type Io } from "./install.js";
 import { newFeature } from "./new.js";
@@ -33,12 +34,18 @@ Commands:
               --default  take defaults for everything not given
   continue [feature]
               Run the feature's phases from where it stopped (default: the feature
-              of the current feat/ branch). So far only Intake can run.
+              of the current feat/ branch). So far Intake and Clarify can run.
+  approve [feature]
+              Approve what the feature waits for (e.g. requirements); it then goes on
+  reject "what to change" [feature]
+              Send the phase back with your comment (kept as USER_REJECTION-NNN)
+  status [feature]
+              Phase, status, spending and what to do next
   doctor      Check tools, Claude/API key setup and GitHub access
   help        Show this help
   version     Show the mas version
 
-More commands (approve, reject, answer, status, …) are not implemented yet.
+More commands (answer, step, costs, …) are not implemented yet.
 See docs/CONCEPT.md section 8.`;
 
 export interface Env {
@@ -160,7 +167,29 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
       }
       const config = await configOrReport(env);
       if (!config) return 1;
-      return continueFeature({ sys, masRoot, config }, io, { feature: rest[0] });
+      return continueFeature({ sys, masRoot, config }, io, env.ask, { feature: rest[0] });
+    }
+    case "approve":
+    case "status": {
+      const rest = args.slice(1);
+      if (rest.length > 1 || rest.some((a) => a.startsWith("-"))) {
+        io.err(`mas ${command}: usage: mas ${command} [feature]`);
+        return 1;
+      }
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      const ctx = { sys, masRoot, config };
+      return command === "approve" ? approve(ctx, io, env.ask, rest[0]) : status(ctx, io, rest[0]);
+    }
+    case "reject": {
+      const rest = args.slice(1);
+      if (rest.length < 1 || rest.length > 2 || rest.some((a) => a.startsWith("-"))) {
+        io.err('mas reject: usage: mas reject "what to change" [feature]');
+        return 1;
+      }
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      return reject({ sys, masRoot, config }, io, env.ask, { comment: rest[0] as string, feature: rest[1] });
     }
     case "init": {
       const flags = args.slice(1);

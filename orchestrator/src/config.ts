@@ -59,6 +59,14 @@ export interface PhaseConfig {
   parallel: boolean;
   skills: string[];
   approval: "never" | "always";
+  /** Model of an interactive session owned by the user (e.g. Clarify); required when interactive. */
+  session?: ModelChoice;
+}
+
+/** USD per 1M tokens (CONCEPT.md section 9.1). */
+export interface Price {
+  input: number;
+  output: number;
 }
 
 export interface Config {
@@ -77,6 +85,7 @@ export interface Config {
   writePaths: Record<Role, string[]>;
   phases: Record<Phase, PhaseConfig>;
   complexity: Record<Complexity, ModelChoice>;
+  prices: Record<Model, Price>;
   limits: Record<(typeof LIMITS)[number], number> & { budgetWarnAt: number };
 }
 
@@ -108,7 +117,7 @@ export function expandHome(path: string, home: string): string {
 
 function readConfig(v: Validator, raw: unknown, home: string): Config {
   const top = v.obj(raw, "", [
-    "version", "claude", "knowledge_base", "defaults", "roles", "write_paths", "phases", "complexity", "limits",
+    "version", "claude", "knowledge_base", "defaults", "roles", "write_paths", "phases", "complexity", "prices", "limits",
   ]);
   if (top.version !== undefined && top.version !== CONFIG_VERSION) {
     v.fail("version", `this mas understands version ${CONFIG_VERSION}, got ${describe(top.version)}`);
@@ -163,7 +172,7 @@ function readConfig(v: Validator, raw: unknown, home: string): Config {
       return paths;
     }),
     phases: v.record(top.phases, "phases", PHASES, (value, path) => {
-      const o = v.obj(value, path, ["owner"], ["contributors", "mandatory", "interactive", "parallel", "skills", "approval"]);
+      const o = v.obj(value, path, ["owner"], ["contributors", "mandatory", "interactive", "parallel", "skills", "approval", "model", "effort"]);
       const owner = Array.isArray(o.owner)
         ? v.list(o.owner, `${path}.owner`, role)
         : v.oneOf(o.owner, `${path}.owner`, [...ROLES, ...NON_ROLE_OWNERS]);
@@ -172,19 +181,30 @@ function readConfig(v: Validator, raw: unknown, home: string): Config {
       if (parallel && !(Array.isArray(owner) && owner.length !== 1)) {
         v.fail(`${path}.parallel`, "needs a list of two or more owners");
       }
+      const interactive = v.bool(o.interactive, `${path}.interactive`);
+      if (interactive && (o.model === undefined || o.effort === undefined)) v.fail(path, "an interactive phase needs model and effort");
+      if (!interactive && (o.model !== undefined || o.effort !== undefined)) v.fail(path, "model and effort are only for interactive phases (roles have their own)");
       return {
         owner,
         contributors: v.list(o.contributors, `${path}.contributors`, role),
         mandatory: v.bool(o.mandatory, `${path}.mandatory`),
-        interactive: v.bool(o.interactive, `${path}.interactive`),
+        interactive,
         parallel,
         skills: v.list(o.skills, `${path}.skills`, name),
         approval: o.approval === undefined ? "never" : v.oneOf(o.approval, `${path}.approval`, ["never", "always"] as const),
+        ...(interactive && o.model !== undefined && o.effort !== undefined && {
+          session: { model: v.oneOf(o.model, `${path}.model`, MODELS), effort: v.oneOf(o.effort, `${path}.effort`, EFFORTS) },
+        }),
       };
     }),
     complexity: v.record(top.complexity, "complexity", COMPLEXITIES, (value, path) => {
       const { model, effort } = modelChoice([])(value, path);
       return { model, effort };
+    }),
+    prices: v.record(top.prices, "prices", MODELS, (value, path) => {
+      const o = v.obj(value, path, ["input", "output"]);
+      const usd = (x: unknown, p: string) => v.num(x, p, (n) => n > 0, "a positive number (USD per 1M tokens)");
+      return { input: usd(o.input, `${path}.input`), output: usd(o.output, `${path}.output`) };
     }),
     limits: {
       ...(Object.fromEntries(
