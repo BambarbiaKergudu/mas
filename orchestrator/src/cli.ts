@@ -7,6 +7,7 @@ import { ConfigError, loadConfig, type Config } from "./config.js";
 import { formatResults, runChecks } from "./doctor.js";
 import { init } from "./init.js";
 import type { Ask } from "./prompt.js";
+import { continueFeature } from "./continue.js";
 import { install, type Io } from "./install.js";
 import { newFeature } from "./new.js";
 import { realSys, type Sys } from "./sys.js";
@@ -30,11 +31,14 @@ Commands:
               --phases design,testing,…  optional phases (mandatory ones are always on)
               --tracks fe,be  --budget 8  --request "what it should do"
               --default  take defaults for everything not given
+  continue [feature]
+              Run the feature's phases from where it stopped (default: the feature
+              of the current feat/ branch). So far only Intake can run.
   doctor      Check tools, Claude/API key setup and GitHub access
   help        Show this help
   version     Show the mas version
 
-More commands (continue, approve, …) are not implemented yet.
+More commands (approve, reject, answer, status, …) are not implemented yet.
 See docs/CONCEPT.md section 8.`;
 
 export interface Env {
@@ -147,6 +151,16 @@ export async function run(args: string[], env: Env = defaultEnv): Promise<number
         request: values.request,
         useDefaults: values.default ?? false,
       });
+    }
+    case "continue": {
+      const rest = args.slice(1);
+      if (rest.length > 1 || rest.some((a) => a.startsWith("-"))) {
+        io.err("mas continue: usage: mas continue [feature]");
+        return 1;
+      }
+      const config = await configOrReport(env);
+      if (!config) return 1;
+      return continueFeature({ sys, masRoot, config }, io, { feature: rest[0] });
     }
     case "init": {
       const flags = args.slice(1);

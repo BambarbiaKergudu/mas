@@ -1,5 +1,7 @@
-import { execFile } from "node:child_process";
-import { lstat, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline";
+import { appendFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 
 export interface ExecResult {
@@ -16,6 +18,14 @@ export interface ExecOptions {
   env?: Record<string, string>;
 }
 
+export interface SpawnOptions {
+  cwd?: string;
+  /** Called for every stdout line as it arrives. */
+  onStdout(line: string): void;
+  /** Called for every stderr line as it arrives. */
+  onStderr(line: string): void;
+}
+
 export interface FileInfo {
   uid: number;
   mode: number;
@@ -25,6 +35,8 @@ export interface FileInfo {
 /** Everything the checks touch on the machine, so tests can replace it. */
 export interface Sys {
   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
+  /** Runs a long command, streaming its output line by line; resolves with the exit code (127 = not found). */
+  spawn(cmd: string, args: string[], opts: SpawnOptions): Promise<number>;
   stat(path: string): Promise<FileInfo | null>;
   readFile(path: string): Promise<string | null>;
   /** Entry names in a directory, sorted; null when it can't be read. */
@@ -35,11 +47,18 @@ export interface Sys {
   /** Creates the directory and any missing parents. */
   mkdir(path: string): Promise<void>;
   writeFile(path: string, content: string): Promise<void>;
+  appendFile(path: string, content: string): Promise<void>;
+  /** Moves a file; the target folder must exist. */
+  rename(from: string, to: string): Promise<void>;
   symlink(target: string, path: string): Promise<void>;
   /** Deletes a file or a whole directory; only for things mas itself just created. */
   remove(path: string): Promise<void>;
   /** Milliseconds since the epoch. */
   now(): number;
+  uuid(): string;
+  /** Whether a process with this id is running (for stale lock files). */
+  isRunning(pid: number): boolean;
+  pid: number;
   env: Record<string, string | undefined>;
   home: string;
   cwd: string;
@@ -65,6 +84,15 @@ export const realSys: Sys = {
               : 1;
         resolve({ code, stdout, stderr });
       });
+    });
+  },
+  spawn(cmd, args, opts) {
+    return new Promise((resolve) => {
+      const child = spawn(cmd, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] });
+      createInterface({ input: child.stdout }).on("line", opts.onStdout);
+      createInterface({ input: child.stderr }).on("line", opts.onStderr);
+      child.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ENOENT" ? 127 : 1));
+      child.on("close", (code) => resolve(code ?? 1));
     });
   },
   async stat(path) {
@@ -110,6 +138,12 @@ export const realSys: Sys = {
   async writeFile(path, content) {
     await writeFile(path, content, "utf8");
   },
+  async appendFile(path, content) {
+    await appendFile(path, content, "utf8");
+  },
+  async rename(from, to) {
+    await rename(from, to);
+  },
   async symlink(target, path) {
     await symlink(target, path);
   },
@@ -117,6 +151,16 @@ export const realSys: Sys = {
     await rm(path, { recursive: true, force: true });
   },
   now: () => Date.now(),
+  uuid: () => randomUUID(),
+  isRunning(pid) {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+  pid: process.pid,
   env: process.env,
   home: homedir(),
   cwd: process.cwd(),
