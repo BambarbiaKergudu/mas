@@ -56,7 +56,7 @@ interface Turn {
 const ok = (stdout = "") => ({ code: 0, stdout, stderr: "" });
 
 function feature(turns: Turn[], state: Partial<State> = {}) {
-  const m: FakeMachine & { dirty: string; commits: string[] } = Object.assign(healthyMachine(), { dirty: "", commits: [] as string[] });
+  const m: FakeMachine & { dirty: string; commits: string[]; prompts: string[] } = Object.assign(healthyMachine(), { dirty: "", commits: [] as string[], prompts: [] as string[] });
   Object.assign(m.files, masFiles());
   m.cwd = P;
   m.files[`${P}/.agents/project.yaml`] = `version: 1\nbase_branch: main\nchecks: npm run verify\ntests: ["tests/**"]\ntracks:\n  be: ["server/**"]\ngithub: { repo: me/shop }\n`;
@@ -86,7 +86,10 @@ function feature(turns: Turn[], state: Partial<State> = {}) {
     }
     const session = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
     o.onStdout(event({ type: "system", subtype: "init", session_id: session, model: "claude-opus-5-5", mcp_servers: [] }));
-    for (const [rel, text] of Object.entries(t.files ?? {})) m.files[`${STAGING}/${rel}`] = text;
+    // The run's staging folder, as named in its prompt (task section, fix or merge message).
+    const runId = /\.staging\/([^/`\s]+)\//.exec(args[args.indexOf("-p") + 1] ?? "")?.[1] ?? "intake-r1";
+    m.prompts.push(args[args.indexOf("-p") + 1] ?? "");
+    for (const [rel, text] of Object.entries(t.files ?? {})) m.files[`${DIR}/.staging/${runId}/${rel}`] = text;
     if (t.dirty) m.dirty = t.dirty;
     if (t.result !== null) {
       o.onStdout(event({ type: "result", subtype: "success", is_error: false, stop_reason: "end_turn", total_cost_usd: 0.4, result: "Written.", ...t.result }));
@@ -319,6 +322,23 @@ function atClarify(sessions: Session[], state: Partial<State> = {}) {
   return m;
 }
 
+/** Scripted headless runs for machine `m` (files go to the staging folder named in the prompt). */
+function planningAgent(m: FakeMachine & { prompts?: string[] }, turns: Turn[]) {
+  const queue = [...turns];
+  return async (_cmd: string, args: string[], o: SpawnOptions) => {
+    const t = queue.shift();
+    assert.ok(t, "more Claude runs than expected");
+    const message = args[args.indexOf("-p") + 1] ?? "";
+    m.prompts?.push(message);
+    const session = args[args.indexOf(args.includes("--resume") ? "--resume" : "--session-id") + 1];
+    o.onStdout(event({ type: "system", subtype: "init", session_id: session, model: "m", mcp_servers: [] }));
+    const runId = /\.staging\/([^/`\s]+)\//.exec(message)?.[1];
+    for (const [rel, text] of Object.entries(t.files ?? {})) m.files[`${DIR}/.staging/${runId}/${rel}`] = text;
+    o.onStdout(event({ type: "result", subtype: "success", is_error: false, stop_reason: "end_turn", total_cost_usd: 0.1, result: "ok", ...t.result }));
+    return 0;
+  };
+}
+
 const CLARIFY_GOOD = { "requirements.md": REQUIREMENTS, "lessons/clarify.md": LESSONS };
 const yes: Ask = async () => "";
 
@@ -388,15 +408,38 @@ test("a Clarify session that never started is a blocked launch", async () => {
   assert.match(r.stdout, /session didn't start/);
 });
 
+const PLAN = `# Plan: reset
+
+## Architecture decisions
+Token table in Postgres.
+
+## Track ownership
+\`\`\`yaml tracks
+be: ["server/**"]
+\`\`\`
+
+## Tasks
+### TASKS-1 · Reset endpoint
+Track: be · Complexity: standard — one module
+Covers: REQUIREMENTS-1
+Add POST /reset.
+
+## Order and dependencies
+TASKS-1 alone.
+`;
+const PLAN_GOOD = { "plan.md": PLAN, "lessons/architect-planning.md": LESSONS };
+
 test("approve moves on and the workflow continues by itself", async () => {
   const m = atClarify([], { status: "waiting_approval" });
+  m.onSpawn = planningAgent(m, [{ files: PLAN_GOOD }]);
   m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
   const r = await cmd(m, "approve");
   assert.equal(r.code, 0, r.stderr);
-  assert.equal(r.state.current, "planning");
-  assert.equal(r.state.history.at(-1)?.result, "approved");
+  assert.ok(r.state.history.some((h) => h.phase === "clarify" && h.result === "approved"));
   assert.ok(m.commits.includes(`mas(${F}): clarify approved`));
-  assert.match(r.stdout, /planning can't run yet/);
+  assert.equal(r.state.current, "implementation");
+  assert.equal(m.files[`${DIR}/plan.md`], PLAN);
+  assert.match(r.stdout, /implementation can't run yet/);
 });
 
 test("reject keeps the old version, records your comment and runs Clarify again with both", async () => {
@@ -413,9 +456,10 @@ test("reject keeps the old version, records your comment and runs Clarify again 
   assert.match(system, /reports\/user-rejections\.md/);
   assert.equal(r.state.status, "waiting_approval");
 
+  m.onSpawn = planningAgent(m, [{ files: PLAN_GOOD }]);
   const approved = await cmd(m, "approve");
   assert.match(m.files[`${DIR}/reports/user-rejections.md`] ?? "", /USER_REJECTION-001 · major · verified/);
-  assert.equal(approved.state.current, "planning");
+  assert.equal(approved.state.current, "implementation");
 });
 
 test("reject needs a comment, a waiting feature and stays within the limit", async () => {
@@ -473,4 +517,111 @@ test("git status -z parsing: renames, untracked, staged new files", () => {
     { status: "R ", path: "new.ts", untracked: false, from: "old.ts" },
     { status: "A ", path: "added.ts", untracked: true },
   ]);
+});
+
+// ---- Design, Planning with contributors ---------------------------------------------------
+
+const TEST_PLAN = "# Test plan\n\n## Approach\nE2E.\n\n## Test cases\n### TEST_CASES-1 · link works once\nVerifies: REQUIREMENTS-1\nSteps: use twice · Expected: second fails\n";
+const SECURITY = "# Security\n\n## Threats\nToken guessing.\n\n## Security requirements\n### SECURITY_REQUIREMENTS-1 · Random tokens\n128-bit · Why: guessing · Check: review\n";
+const MERGED = PLAN.replace("Covers: REQUIREMENTS-1", "Covers: REQUIREMENTS-1, TEST_CASES-1, SECURITY_REQUIREMENTS-1");
+
+/** A feature at Planning with Testing and Security audit picked, so QA and Security contribute. */
+function atPlanning(turns: Turn[]) {
+  const m = feature([], {
+    current: "planning",
+    phases: ["intake", "clarify", "planning", "implementation", "testing", "security_audit", "acceptance", "publish", "save_kb"],
+    skipped: ["design", "reviewing", "deploy"],
+  });
+  m.files[`${DIR}/brief.md`] = BRIEF;
+  m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
+  m.onSpawn = planningAgent(m, turns);
+  return m;
+}
+
+test("Planning: draft, then QA and Security contribute, then the architect merges in the draft's session", async () => {
+  const m = atPlanning([
+    { files: PLAN_GOOD },
+    { files: { "contrib/security.md": SECURITY, "lessons/security-planning.md": LESSONS } },
+    { files: { "contrib/test-plan.md": TEST_PLAN, "lessons/qa-planning.md": LESSONS } },
+    { files: { "plan.md": MERGED } },
+  ]);
+  const r = await run(m);
+  assert.equal(r.state.current, "implementation", r.stdout + r.stderr);
+  const roles = m.spawned.map((s) => s.args[s.args.indexOf("--model") + 1]);
+  assert.deepEqual(roles, ["claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5", "claude-opus-5-5"]);
+  // Contributors read the staged draft; config order is security, qa, ux, devops.
+  assert.match(m.prompts[1] ?? "", /step: \*\*contribute\*\* · your role: \*\*security\*\*[\s\S]*\.staging\/planning-r1\/plan\.md/);
+  assert.match(m.prompts[2] ?? "", /your role: \*\*qa\*\*/);
+  // The merge resumes the draft session.
+  const draftSession = m.spawned[0]?.args[m.spawned[0].args.indexOf("--session-id") + 1];
+  const merge = m.spawned[3]?.args ?? [];
+  assert.equal(merge[merge.indexOf("--resume") + 1], draftSession);
+  assert.match(m.prompts[3] ?? "", /^Step: merge\. The contributions are written:\n- .*contrib\/security\.md\n- .*contrib\/test-plan\.md/);
+  for (const file of ["plan.md", "contrib/security.md", "contrib/test-plan.md", "lessons/architect-planning.md", "lessons/qa-planning.md", "lessons/security-planning.md"]) {
+    assert.ok(m.files[`${DIR}/${file}`], `${file} moved into the feature folder`);
+  }
+  assert.equal(m.files[`${DIR}/plan.md`], MERGED);
+  assert.ok(m.files[`${DIR}/runs/planning-r1/draft/prompt.md`]);
+  assert.match(m.files[`${DIR}/costs.log`] ?? "", /\tplanning-r1\/qa\tqa\t/);
+});
+
+test("Planning: an uncovered contributed ID sends the merge back, in the same session", async () => {
+  const m = atPlanning([
+    { files: PLAN_GOOD },
+    { files: { "contrib/security.md": SECURITY, "lessons/security-planning.md": LESSONS } },
+    { files: { "contrib/test-plan.md": TEST_PLAN, "lessons/qa-planning.md": LESSONS } },
+    { files: { "plan.md": PLAN } }, // merge forgot the contributions
+    { files: { "plan.md": MERGED } },
+  ]);
+  const r = await run(m);
+  assert.equal(r.state.current, "implementation", r.stdout);
+  assert.match(m.prompts[4] ?? "", /SECURITY_REQUIREMENTS-1 is neither covered[\s\S]*TEST_CASES-1 is neither covered/);
+  const fix = m.spawned[4]?.args ?? [];
+  assert.equal(fix[fix.indexOf("--resume") + 1], m.spawned[0]?.args[m.spawned[0].args.indexOf("--session-id") + 1]);
+});
+
+test("Planning: a contribution that defines no IDs is sent back to its contributor", async () => {
+  const m = atPlanning([
+    { files: PLAN_GOOD },
+    { files: { "contrib/security.md": "# S\n\n## Threats\nx\n\n## Security requirements\nnone\n", "lessons/security-planning.md": LESSONS } },
+    { files: { "contrib/security.md": SECURITY } },
+    { files: { "contrib/test-plan.md": TEST_PLAN, "lessons/qa-planning.md": LESSONS } },
+    { files: { "plan.md": MERGED } },
+  ]);
+  const r = await run(m);
+  assert.equal(r.state.current, "implementation", r.stdout);
+  assert.match(m.prompts[2] ?? "", /contrib\/security\.md: defines no SECURITY_REQUIREMENTS/);
+});
+
+test("Planning without contributors is a single run; the plan checks still apply", async () => {
+  const m = feature([], { current: "planning" });
+  m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
+  m.onSpawn = planningAgent(m, [{ files: { ...PLAN_GOOD, "plan.md": PLAN.replace("Covers: REQUIREMENTS-1", "Covers: REQUIREMENTS-2") } }, { files: PLAN_GOOD }]);
+  const r = await run(m);
+  assert.equal(r.state.current, "implementation", r.stdout);
+  assert.equal(m.spawned.length, 2);
+  assert.match(m.prompts[1] ?? "", /REQUIREMENTS-1 is not covered by any task/);
+  assert.ok(m.files[`${DIR}/runs/planning-r1/prompt.md`], "single run logs at the run folder");
+});
+
+test("Design runs headless as UX, and Planning then gets design.md", async () => {
+  const DESIGN = "# D\n\n## Users and goals\nx\n\n## Flows\nx\n\n## Screens and states\nx\n\n## Wireframes\nx\n\n## Accessibility\nx\n";
+  const m = feature([], {
+    current: "design",
+    phases: ["intake", "clarify", "design", "planning", "implementation", "acceptance", "publish", "save_kb"],
+    skipped: ["testing", "reviewing", "security_audit", "deploy"],
+  });
+  m.files[`${DIR}/requirements.md`] = REQUIREMENTS;
+  m.onSpawn = planningAgent(m, [
+    { files: { "design.md": DESIGN, "lessons/ux-design.md": LESSONS } },
+    { files: PLAN_GOOD },
+    { files: { "contrib/ux.md": "# N\n\n## Notes\nNothing to add.\n", "lessons/ux-planning.md": LESSONS } },
+    { files: { "plan.md": PLAN } },
+  ]);
+  const r = await run(m);
+  assert.equal(r.state.current, "implementation", r.stdout + r.stderr);
+  assert.equal(m.spawned[0]?.args[m.spawned[0].args.indexOf("--model") + 1], "claude-sonnet-5-5");
+  assert.match(m.prompts[1] ?? "", /\.agents\/features\/0001-reset\/design\.md/);
+  assert.match(m.prompts[2] ?? "", /your role: \*\*ux\*\*/);
+  assert.ok(m.files[`${DIR}/contrib/ux.md`]);
 });

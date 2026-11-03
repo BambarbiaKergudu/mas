@@ -22,9 +22,22 @@ export interface PhaseSpec {
   interactive?: boolean;
   /** Paths inside the feature folder the agent must read. */
   inputs: string[];
+  /** Inputs given only when they exist (e.g. design.md when Design was picked). */
+  optionalInputs?: string[];
   outputs: OutputSpec[];
+  /**
+   * Contributions (CONCEPT.md section 4.3): the agent drafts, each participating contributor writes
+   * its file, then the agent merges. Who contributes is config.yaml's `contributors`, limited to roles
+   * taking part in the feature.
+   */
+  contributions?: Partial<Record<Role, Contribution>>;
   /** Project paths (globs) the agent may change besides its staging folder; committed with the phase. */
   projectWrites?: string[];
+}
+
+export interface Contribution extends OutputSpec {
+  /** ID prefix the owner must cover (e.g. TEST_CASES); absent for plain notes. */
+  ids?: string;
 }
 
 /** Phases the runner can run so far. */
@@ -38,7 +51,31 @@ export const PHASE_SPECS: Partial<Record<Phase, PhaseSpec>> = {
     // /mas:grill-with-docs keeps the glossary and ADRs up to date (skills/domain-modeling).
     projectWrites: ["GLOSSARY.md", "GLOSSARY-MAP.md", "**/GLOSSARY.md", "docs/adr/**", "**/docs/adr/**"],
   },
+  design: {
+    agent: "ux",
+    inputs: ["request.md", "brief.md", "requirements.md"],
+    outputs: [{ file: "design.md", template: "design.md" }],
+  },
+  planning: {
+    agent: "architect",
+    inputs: ["request.md", "brief.md", "requirements.md"],
+    optionalInputs: ["design.md"],
+    outputs: [{ file: "plan.md", template: "plan.md" }],
+    contributions: {
+      security: { file: "contrib/security.md", template: "contrib/security.md", ids: "SECURITY_REQUIREMENTS" },
+      qa: { file: "contrib/test-plan.md", template: "contrib/test-plan.md", ids: "TEST_CASES" },
+      ux: { file: "contrib/ux.md", template: "contrib/notes.md" },
+      devops: { file: "contrib/devops.md", template: "contrib/notes.md" },
+    },
+  },
 };
+
+/** Contributors who take part in this run of a phase, in config.yaml order. */
+export function contributorsFor(config: Config, phase: Phase, phases: readonly Phase[]): Role[] {
+  const spec = PHASE_SPECS[phase];
+  const taking = new Set(participatingRoles(config, phases));
+  return config.phases[phase].contributors.filter((r) => taking.has(r) && spec?.contributions?.[r]);
+}
 
 /** Every run also writes its lessons (AGENTS.md). One file per agent and phase, so no run overwrites another. */
 export function lessonsOutput(agent: Agent, phase: Phase): OutputSpec {

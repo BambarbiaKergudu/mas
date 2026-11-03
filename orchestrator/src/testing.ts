@@ -23,7 +23,7 @@ export function masFiles(): Record<string, string> {
   const add = (rel: string) => (out[`${ROOT}/${rel}`] = readFileSync(new URL(rel, repo), "utf8"));
   add("AGENTS.md");
   add("tools/mcp.json");
-  for (const dir of ["roles", "phases", "templates"]) {
+  for (const dir of ["roles", "phases", "templates", "templates/contrib"]) {
     for (const f of readdirSync(new URL(`${dir}/`, repo))) if (f.endsWith(".md") && f !== "README.md") add(`${dir}/${f}`);
   }
   return out;
