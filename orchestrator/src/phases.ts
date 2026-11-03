@@ -13,25 +13,40 @@ export interface OutputSpec {
   template: string;
 }
 
+/** Who runs a phase: a role (headless), or the interactive Clarify session (roles/clarify.md). */
+export type Agent = Role | "clarify";
+
 export interface PhaseSpec {
-  role: Role;
+  agent: Agent;
+  /** A real Claude Code session in your terminal instead of a headless run. */
+  interactive?: boolean;
   /** Paths inside the feature folder the agent must read. */
   inputs: string[];
   outputs: OutputSpec[];
+  /** Project paths (globs) the agent may change besides its staging folder; committed with the phase. */
+  projectWrites?: string[];
 }
 
 /** Phases the runner can run so far. */
 export const PHASE_SPECS: Partial<Record<Phase, PhaseSpec>> = {
-  intake: { role: "architect", inputs: ["request.md"], outputs: [{ file: "brief.md", template: "brief.md" }] },
+  intake: { agent: "architect", inputs: ["request.md"], outputs: [{ file: "brief.md", template: "brief.md" }] },
+  clarify: {
+    agent: "clarify",
+    interactive: true,
+    inputs: ["request.md", "brief.md"],
+    outputs: [{ file: "requirements.md", template: "requirements.md" }],
+    // /mas:grill-with-docs keeps the glossary and ADRs up to date (skills/domain-modeling).
+    projectWrites: ["GLOSSARY.md", "GLOSSARY-MAP.md", "**/GLOSSARY.md", "docs/adr/**", "**/docs/adr/**"],
+  },
 };
 
-/** Every run also writes its lessons (AGENTS.md). One file per role and phase, so no run overwrites another. */
-export function lessonsOutput(role: Role, phase: Phase): OutputSpec {
-  return { file: `lessons/${role}-${phase}.md`, template: "lessons.md" };
+/** Every run also writes its lessons (AGENTS.md). One file per agent and phase, so no run overwrites another. */
+export function lessonsOutput(agent: Agent, phase: Phase): OutputSpec {
+  return { file: agent === phase ? `lessons/${phase}.md` : `lessons/${agent}-${phase}.md`, template: "lessons.md" };
 }
 
 export function allOutputs(spec: PhaseSpec, phase: Phase): OutputSpec[] {
-  return [...spec.outputs, lessonsOutput(spec.role, phase)];
+  return [...spec.outputs, lessonsOutput(spec.agent, phase)];
 }
 
 /**

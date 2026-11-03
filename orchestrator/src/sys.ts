@@ -37,6 +37,8 @@ export interface Sys {
   exec(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult>;
   /** Runs a long command, streaming its output line by line; resolves with the exit code (127 = not found). */
   spawn(cmd: string, args: string[], opts: SpawnOptions): Promise<number>;
+  /** Runs a command attached to this terminal (stdin/stdout/stderr inherited); resolves with its exit code. */
+  runInteractive(cmd: string, args: string[], opts: { cwd?: string }): Promise<number>;
   stat(path: string): Promise<FileInfo | null>;
   readFile(path: string): Promise<string | null>;
   /** Entry names in a directory, sorted; null when it can't be read. */
@@ -91,6 +93,13 @@ export const realSys: Sys = {
       const child = spawn(cmd, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] });
       createInterface({ input: child.stdout }).on("line", opts.onStdout);
       createInterface({ input: child.stderr }).on("line", opts.onStderr);
+      child.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ENOENT" ? 127 : 1));
+      child.on("close", (code) => resolve(code ?? 1));
+    });
+  },
+  runInteractive(cmd, args, opts) {
+    return new Promise((resolve) => {
+      const child = spawn(cmd, args, { cwd: opts.cwd, stdio: "inherit" });
       child.on("error", (e: NodeJS.ErrnoException) => resolve(e.code === "ENOENT" ? 127 : 1));
       child.on("close", (code) => resolve(code ?? 1));
     });

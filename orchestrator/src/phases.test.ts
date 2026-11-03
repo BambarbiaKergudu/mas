@@ -88,7 +88,7 @@ test("next phase follows workflow order over the picked phases", () => {
 
 test("prompt: AGENTS.md + role as system; phase, task and templates as prompt", async () => {
   const p = await assemblePrompt(machine(), ROOT, {
-    feature: "0001-x", phase: "intake", role: "architect", roles: ["architect", "qa"], tracks: ["be"],
+    feature: "0001-x", phase: "intake", agent: "architect", roles: ["architect", "qa"], tracks: ["be"],
     inputs: [".agents/features/0001-x/request.md"], staging: ".agents/features/0001-x/.staging/intake-r1",
     outputs: [{ file: "brief.md", template: "brief.md" }, { file: "lessons/architect-intake.md", template: "lessons.md" }],
   });
@@ -104,7 +104,7 @@ test("a missing instruction file is reported by path", async () => {
   const m = machine();
   delete m.files[`${ROOT}/roles/architect.md`];
   await assert.rejects(
-    assemblePrompt(m, ROOT, { feature: "f", phase: "intake", role: "architect", roles: [], tracks: [], inputs: [], staging: "s", outputs: [] }),
+    assemblePrompt(m, ROOT, { feature: "f", phase: "intake", agent: "architect", roles: [], tracks: [], inputs: [], staging: "s", outputs: [] }),
     (e: Error) => e instanceof MissingInstructions && e.message.includes("roles/architect.md"),
   );
 });
